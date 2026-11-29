@@ -35,7 +35,7 @@ sequenceDiagram
 ## User and agent, step by step
 
 1. **Ask.** You ask for a diagram ("draw how the login works"). You do not need to say Mermaid.
-2. **Load.** The agent loads the `mermaid-viewer` skill, the `mermaid-<type>` skill for the diagram type if one exists (today `mermaid-agentflow`), and the seven `draft_*` tools (Claude Code may defer them; the skill loads them with one `ToolSearch`). It writes the full source, starting with the style frontmatter (`redux-dark-color`, `neo`, `elk`).
+2. **Load.** The agent loads the `mermaid-viewer` skill, the `mermaid-<type>` skill for the diagram type if one exists (today `mermaid-agentflow` and `mermaid-flowchart`), and the seven `draft_*` tools (Claude Code may defer them; the skill loads them with one `ToolSearch`). It writes the full source, starting with the style frontmatter (`redux-dark-color`, `neo`, `elk`).
 3. **Insert.** `draft_insert` saves revision 1 and returns the draft's `id`, its `link` and a `render` result. The agent gives you the link once. It never opens it and never uses a browser tool or an Artifact.
 4. **Open and check.** You open the link in your browser. The first start of the daemon happens here, invisibly, on the first tool call. Any open viewer tab renders each new revision off-screen and reports the result, so the agent learns whether the source parses:
    - `ok`: it rendered.

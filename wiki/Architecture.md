@@ -111,7 +111,7 @@ Panel open/closed state is kept per browser in `localStorage`; collapse state is
 | `plugins/mermaid-helper/.mcp.json` | Starts the adapter via `${CLAUDE_PLUGIN_ROOT}` |
 | `plugins/mermaid-helper/server/` | `adapter.ts`, `ensure.ts`, `daemon.ts`, `storage.ts`, `validate.ts`, tests (`*.test.ts`) |
 | `plugins/mermaid-helper/server/app/` | The viewer app |
-| `plugins/mermaid-helper/skills/` | `mermaid-viewer` (the loop), `mermaid-agentflow` (one diagram type, with examples) |
+| `plugins/mermaid-helper/skills/` | `mermaid-viewer` (the loop), `mermaid-agentflow` and `mermaid-flowchart` (one diagram type each, with examples) |
 | `wiki/` | These pages; not shipped with the plugin |
 | `.github/workflows/` | CI (`bun test`, plugin validation) and the issue-closing workflow |
 

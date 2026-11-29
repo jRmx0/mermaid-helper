@@ -1,0 +1,25 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+flowchart LR
+  push([Push to branch])
+
+  subgraph build["Build"]
+    install[Install deps] --> compile[Compile]
+  end
+
+  subgraph test["Test"]
+    unit[Unit tests]
+    e2e[E2E tests]
+  end
+
+  deploy@{ shape: hex, label: "Deploy to staging" }
+  fail([Report failure])
+
+  push --> install
+  compile --> unit & e2e
+  unit & e2e ==> deploy
+  test -- any failed --> fail
