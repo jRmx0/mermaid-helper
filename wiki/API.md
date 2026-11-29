@@ -146,15 +146,15 @@ Lists are sorted pinned first, then `changed` newest first. Grouping by project 
 ```ts
 {
   id: string,                  // ^[A-Za-z0-9_-]{1,64}$, made by the tab, unique in the draft
-  type: "pen" | "arrow" | "rectangle" | "ellipse" | "text",
-  color: string,               // "#rrggbb"
+  type: "pen" | "arrow" | "rect" | "ellipse" | "text",
+  color: "red" | "yellow" | "green" | "blue" | "white", // named, so user and agent can say "the red note"
   text: string,                // the words of a text note, or a label on a shape; may be ""
   geometry: Geometry,          // where it was drawn, see below
   from: ElementRef | null,     // arrow: element at its tail; other types: null
   pointsTo: ElementRef | null, // arrow: element at its head; other types: null
-  covers: ElementRef[],        // pen, rectangle, ellipse: elements whose box centre is inside the shape's bounds; others: []
+  covers: ElementRef[],        // pen, rect, ellipse: elements whose box centre is inside the shape's bounds; others: []
   nearest: ElementRef | null,  // the element closest to the note (box-centre distance); null on an empty diagram
-  selected: ElementRef[],      // elements the user had selected in the diagram when drawing the note
+  selected: boolean,           // the user had this note selected at the last notes save (often meaning "this one")
   rev: number,                 // revision the note was drawn on
   collapsed: string[],         // ids of containers collapsed in that tab when it was drawn
   created: string,             // time
@@ -171,11 +171,11 @@ ElementRef = {
 
 Geometry =                                                  // diagram (SVG user) units of revision `rev`, independent of zoom and pan
   | { points: [number, number][] }                         // pen (2+ points), arrow (exactly 2: tail, head)
-  | { x: number, y: number, w: number, h: number }         // rectangle, ellipse (bounding box)
+  | { x: number, y: number, w: number, h: number }         // rect, ellipse (bounding box)
   | { x: number, y: number }                               // text (top-left)
 ```
 
-*(builder's call)*: the meaning of `selected`, the edge id format, `geometry`, `id`, `created` and `deleted`. For diagram types where the source id of an element cannot be recovered from the SVG, `id` falls back to the SVG element's id.
+*(builder's call)*: the edge id format, `geometry`, `id`, `created` and `deleted`. For diagram types where the source id of an element cannot be recovered from the SVG, `id` falls back to the SVG element's id.
 
 The daemon checks every field's presence and type and rejects unknown fields with `400 bad_request`; it does not recompute `covers`, `nearest` and the rest, the tab does that before saving ([Design: Viewer](Design.md#viewer)).
 
@@ -186,6 +186,7 @@ The daemon checks every field's presence and type and rejects unknown fields wit
   - **current** when it has no `deleted`;
   - **shown on revision N** when `rev <= N` and (`deleted` is absent or `N < deleted`). On the latest revision, those drawn on an older revision are faded with a `rev N` label.
 - Editing a note (for example its text) replaces it in place; there is no note history.
+- `draft_get_notes` (`GET /api/drafts/<id>/notes`) returns notes sorted by `created`, oldest first.
 - Every notes save replaces the whole list. The tab sends the `seq` it last saw; if another tab saved in between, the save fails with `409 conflict` carrying the current list, and the tab merges its change into it and saves again *(builder's call)*. After every save the daemon broadcasts the full list ([`notes` event](#events)) and every tab on that draft replaces its copy.
 
 ## Render results
