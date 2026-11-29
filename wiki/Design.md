@@ -1,0 +1,162 @@
+# Design
+
+Approved 2026-11-29. This page is the current design of the mermaid-helper plugin. Work is planned in [GitHub Issues](https://github.com/jRmx0/mermaid-helper/issues) under milestone `v0.1.0`.
+
+## Intent
+
+A Claude Code plugin for drafting Mermaid diagrams together with an agent. The agent writes a draft, the user opens a link in their own browser, sees the diagram update live as the agent changes it, and draws notes on it. The agent reads the notes back and revises. At the end the user copies the final Mermaid source into a document.
+
+It replaces two loose skills (`mermaid-agentflow`, `mermaid-viewer`) that used a Python server and Claude Desktop's in-app browser tools.
+
+## Goals
+
+- Install on any machine from one public repo, `jRmx0/mermaid-helper`, which is also its own plugin marketplace.
+- Add diagram types later: one `skills/mermaid-<type>/` skill per type, all sharing one viewer.
+- Live updates: the open page redraws when the agent saves, without a manual refresh.
+- Drafts are permanent, grouped by project, with full version history.
+- Clear structure and documentation of the workflow.
+
+## Non-goals
+
+- Editing the diagram source in the viewer. The source panel is read-only; the agent edits.
+- Server-side Mermaid validation (it needs a DOM). The open page reports render results.
+- Bundling Mermaid locally. Mermaid, ELK, svg-pan-zoom and Shiki load from the jsDelivr CDN.
+
+## Anti-goals
+
+- The agent never drives a browser (no `mcp__Claude_Browser__*`, no Artifact). It only gives the user a link.
+- Nothing is deleted without the user asking: no temp folders, no automatic cleanup.
+- No `npm install` / `bun install` step on a new machine.
+
+## Constraints
+
+- Bun (verified 1.4.3) must be on the `PATH` of the Claude Code process. No Python.
+- Windows is the primary platform; macOS and Linux should work.
+- Mermaid 12.3.0 (`agentflow-beta` needs it).
+- Claude Code may defer MCP tools; skills load them with `ToolSearch` first.
+
+## Approaches considered
+
+| Approach | Trade-off | Outcome |
+|---|---|---|
+| Bun HTTP server; agent uses curl and files | Simplest, but the agent manages a background process and parses HTTP by hand | Rejected |
+| HTTP server that is itself an MCP server (`type: http`) | One shared process, but nothing starts it: a session that opens while it is down cannot connect | Rejected |
+| **Viewer daemon + MCP adapter as its auto-spawning client** | Real tools for the agent, reliable start, one daemon shared by all sessions; costs one extra small file | **Chosen** |
+
+The pattern is a daemon with a thin auto-spawning client (like the Docker CLI and `dockerd`), where the client is an Adapter from HTTP to MCP tools.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  user["User's browser<br/>(any number of tabs)"]
+  daemon["Viewer daemon<br/>Bun, 127.0.0.1:4178<br/>one per machine"]
+  store[("~/.mermaid-helper/drafts")]
+  adapter["MCP adapter<br/>stdio, one per session"]
+  claude["Claude Code session"]
+
+  claude -- "draft_* tools" --> adapter
+  adapter -- "HTTP; spawns daemon if down" --> daemon
+  daemon -- "SSE: draft and notes changes" --> user
+  user -- "notes, render results, UI actions" --> daemon
+  daemon --- store
+```
+
+### Viewer daemon (`server.ts`)
+
+- Bun + TypeScript, no npm dependencies. Binds `127.0.0.1:4178` only.
+- Serves the viewer app, the drafts API and an SSE stream. Every write goes through the daemon, which pushes SSE events directly; there is no file watching.
+- `GET /api/health` returns `{ app: "mermaid-helper", api: <N>, root }`. `POST /api/shutdown` stops it.
+- SSE requests disable Bun's idle timeout (`server.timeout(req, 0)`) and send a `:ping` every 30 s.
+- Security: reject any `Host` other than `127.0.0.1:4178` / `localhost:4178`; on writes, require `Origin` absent or the daemon's own origin; no CORS headers; draft ids must match `^[a-z0-9-]{1,80}$`.
+- Writes are serialized inside the daemon, atomic (temp file + rename), with a short retry on Windows `EPERM`.
+
+### MCP adapter
+
+- A stdio MCP server declared in the plugin, started by Claude Code once per session, stateless. Hand-written newline-delimited JSON-RPC, no SDK: `initialize` (echo the client's `protocolVersion`, `capabilities: { tools: {} }`), `tools/list`, `tools/call`, `ping`; never reply to notifications; `-32601` for anything else; tool failures as `isError: true` results; exit on stdin EOF. Nothing but MCP messages on stdout; diagnostics go to stderr.
+- On every tool call: check `/api/health`.
+  - Down: spawn the daemon detached so it outlives the session, then poll health for about 3 s. If two adapters spawn at once, the loser gets `EADDRINUSE` and exits quietly.
+  - Older `api` than the adapter's: `POST /api/shutdown`, then respawn. This handles plugin updates while an old daemon runs.
+  - Something else on 4178: fail with a clear message, never loop.
+- Sends its working folder with `draft_insert` so the daemon can set the draft's project.
+
+### Storage
+
+```
+~/.mermaid-helper/drafts/<id>/
+  meta.json        title, project, pinned, archived, created, changed
+  revisions/
+    0001.mmd       one file per save, never changed
+  notes.json       notes; each records the revision it was drawn on
+  status.json      render result per revision
+```
+
+- Id: `<slug>-<timestamp with milliseconds>`.
+- Project: the main git repository root of the session's folder (worktrees belong to their main repo); the folder itself when it is not in git.
+- Nothing is deleted except by `draft_delete` or the viewer's Delete.
+
+### Tools
+
+| Tool | Input | Returns |
+|---|---|---|
+| `draft_insert` | `source`, `title?` | `id`, link, revision 1, render result |
+| `draft_modify` | `id`, `source` | new revision, render result; fails if `id` does not exist |
+| `draft_get_notes` | `id` | all current notes (each with the revision it was drawn on and the containers collapsed at the time), latest render result |
+| `draft_get_revision` | `id`, `rev` | that revision's source and time |
+| `draft_find` | `all?` | current project's active drafts; `all: true` adds other projects and archived drafts. Each: id, title, project, revision, changed, note count, pinned, archived, link |
+| `draft_get_url` | `id` | link |
+| `draft_delete` | `id` | confirmation. The skill calls it only when the user asks. |
+
+- Full source on every save: `draft_modify` replaces the whole diagram.
+- Render result: carries the revision it rendered. It distinguishes `ok`, `error` (message and line), `no tab open`, and `tab open but not rendered in time`. Save tools wait up to about 3 s for a result.
+- Who renders (builder's call): on every save the daemon sends a render request over SSE to every connected viewer tab, whatever it shows (`/`, another draft, an old revision). Each tab renders the draft off-screen and posts the result; the first result for that revision wins. `no tab open` only when no viewer tab is connected. So one open viewer tab validates every save, including the first `draft_insert`.
+- No file paths are returned: drafts are reached only through the tools.
+- Pin, Archive, Rename and Restore are viewer-only: they are the user's actions.
+
+### Viewer
+
+Three areas, one page per draft (`/view/<id>`); `/` shows the side panel with no draft open. Any number of tabs, on the same or different drafts.
+
+- **Drafts side panel (left, collapsible):** grouped by project, pinned first, then most recently changed. Updates live. Search by title. Actions: Pin, Archive, Delete (with confirmation), Rename, Export SVG. Click opens in the tab, Ctrl+click in a new tab.
+- **Diagram (centre):** zoom, pan, collapsible containers, note tools (pen, arrow, rectangle, ellipse, text). Redraws in place on a new revision and keeps zoom, pan and collapsed containers.
+  - Revision selector (`rev 7 of 7`). Follows new revisions only while on the latest; on an older one shows a "newer revision available" chip.
+  - Notes carry forward (user's decision): a note stays on every later revision until the user deletes it. Notes drawn on an older revision are shown faded with a `rev N` label. New notes always go on the latest revision.
+  - Old revisions are read-only (no new notes) and show the notes that existed at that revision.
+  - Restore saves an old revision's source as a new revision.
+- **Source panel (right, read-only):** Shiki highlighting with its `mermaid` grammar, line numbers, the render-error line highlighted, a diff toggle against the previous revision, and a Copy button.
+- Notes are saved to the daemon, already enriched with what they cover (`covers`, `nearest`, `from`, `pointsTo`) and with the containers that were collapsed when the note was drawn, so the agent can read them with no tab open. Collapse state itself is per tab and not shared (builder's call).
+- `draft_get_notes` returns all current notes, each with the revision it was drawn on, so the agent can tell which predate its last change. After each save the daemon broadcasts the full notes list and every tab on that draft replaces its copy.
+- Shows a clear message when the CDN cannot be reached.
+
+### Skills
+
+- `mermaid-viewer`: how to use the tools: load deferred tools, insert, give the user the link, read notes, modify, hand off the final source. No browser tools, no Python. Subagents can use the tools too.
+- `mermaid-<type>` (first: `mermaid-agentflow`): drawing rules and examples for one diagram type; hands off to `mermaid-viewer`.
+- Every draft starts with frontmatter: `theme: redux-dark-color`, `look: neo`, `layout: elk` (`redux-color` only when the user asks for light).
+
+## Repo layout
+
+```
+.claude-plugin/marketplace.json   marketplace with one plugin: ./plugins/mermaid-helper
+plugins/mermaid-helper/
+  .claude-plugin/plugin.json      no "version": every commit is a new version
+  .mcp.json                       the adapter, via ${CLAUDE_PLUGIN_ROOT}
+  skills/mermaid-viewer/
+  skills/mermaid-agentflow/
+  server/                         daemon, adapter, viewer app
+README.md  CLAUDE.md  wiki/
+```
+
+The plugin sits in a subfolder so `wiki/`, tests and the repo `CLAUDE.md` are not copied into every install.
+
+## Risks
+
+- **Daemon killed at session end (Windows).** Claude Code ends the MCP server's process tree when a session closes. The daemon must be spawned so it leaves that tree (`child_process.spawn` with `detached`, `unref`; fallback `cmd /c start "" /b`). Gated by the first issue: a spike that proves it, plus exclusive port binding and Bun on the desktop app's `PATH`.
+- **Old loose skills.** Not installed in `~/.claude/skills` and no old drafts exist, so no migration. If the old zip was uploaded as skills elsewhere (for example Claude Desktop), the setup page says to switch them off, since they trigger on the same requests and use browser tools.
+- **Plugin cache path is versioned.** An old daemon may serve files from a plugin copy removed after an update. The version handshake restarts it.
+
+## Left to the builder
+
+- Exact API routes and JSON shapes, written down in the daemon issue before the viewer work starts.
+- Viewer styling and layout details within the three areas.
+- Daemon log location.
