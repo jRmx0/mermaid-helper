@@ -2,7 +2,7 @@
 // every tab (also /) answers the daemon's render requests for any draft, off-screen.
 import { errorResult } from './lines.js';
 import { COLORS, TEXT_SIZE, shownOn, toApi, fromApi, diffIds, merge } from './notes.js';
-import { addRev, revText } from './revisions.js';
+import { addRev } from './revisions.js';
 import { mountPanel } from './drafts.js';
 import { mountSource } from './source.js';
 
@@ -154,7 +154,7 @@ const following = () => rev === latest;
 function setRevs(list) { revs = list; latest = revs.at(-1)?.rev ?? 0; }
 function updateBar() {
   $('revbar').hidden = !latest;
-  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(revText(r, latest), r.rev, false, r.rev === rev)));
+  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(`rev ${r.rev} of ${latest}`, r.rev, false, r.rev === rev)));
   $('restore').hidden = $('newer').hidden = !ro();
   document.querySelectorAll('#tools button').forEach(b => { if (b.id !== 'undo' && b.id !== 'redo') b.disabled = ro(); });
   if (ro()) { closeText(false); draft = null; setTool('select'); }

@@ -7,7 +7,3 @@ export function addRev(list, { rev, created, restoredFrom }) {
   return [...list, { rev, created, ...(restoredFrom ? { restoredFrom } : {}) }].sort((a, b) => a.rev - b.rev);
 }
 
-// Selector text: "rev 3 of 7 · 29/11/2026, 14:02:11 · restored from rev 1", time in the browser's locale.
-export const revText = ({ rev, created, restoredFrom }, latest, locale) =>
-  [`rev ${rev} of ${latest}`, new Date(created).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'medium' }),
-   ...(restoredFrom ? [`restored from rev ${restoredFrom}`] : [])].join(' · ');
