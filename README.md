@@ -2,7 +2,7 @@
 
 A Claude Code plugin for drafting Mermaid diagrams with an agent: the agent writes a draft, you open a link in your browser, watch it update live, draw notes on it, and the agent revises.
 
-Status: v0.1.0 released. See [Documentation](#documentation) and the [releases](https://github.com/jRmx0/mermaid-helper/releases). Requires [Bun](https://bun.sh) (see [Setup](wiki/Setup.md)).
+Status: v0.2.0 released. See [Documentation](#documentation) and the [releases](https://github.com/jRmx0/mermaid-helper/releases). Requires [Bun](https://bun.sh) (see [Setup](wiki/Setup.md)).
 
 ## Install
 
