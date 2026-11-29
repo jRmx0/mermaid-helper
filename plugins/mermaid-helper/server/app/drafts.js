@@ -32,6 +32,8 @@ const ICONS = {
   rename: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>',
   export: '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>',
   archive: '<path d="M3 4m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-10"/><path d="M10 12l4 0"/>',
+  check: '<path d="M5 12l5 5l10 -10"/>',
+  blank: '',
   more: '<path d="M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>',
   delete: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/>',
 };
@@ -73,12 +75,17 @@ export function mountPanel({ openId, open, svgFor, status }) {
     open(a.dataset.id, a.querySelector('.title').textContent);
   });
   $('drafts-search').oninput = draw;
-  // Active / Archived view switch.
-  document.querySelectorAll('#drafts-view button').forEach(b => b.onclick = () => {
-    archivedView = b.dataset.view === 'archived';
-    document.querySelectorAll('#drafts-view button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  // The More button by the search box picks the view: active drafts, or only archived ones.
+  const setView = archived => {
+    archivedView = archived;
+    $('drafts-more').classList.toggle('on', archived);    // marks that the list is not the usual one
+    $('drafts-search').placeholder = archived ? 'Search archived' : 'Search titles';
     draw();
-  });
+  };
+  $('drafts-more').onclick = () => showMenu($('drafts-more'), [
+    item(archivedView ? 'blank' : 'check', 'Active drafts', () => setView(false), !archivedView),
+    item(archivedView ? 'check' : 'blank', 'Archived drafts', () => setView(true), archivedView),
+  ]);
   // A group header folds its group.
   list.addEventListener('click', e => {
     const h = e.target.closest('button.project');
@@ -129,7 +136,6 @@ export function mountPanel({ openId, open, svgFor, status }) {
     const title = document.createElement('span');
     title.className = 'title'; title.textContent = d.title;
     a.append(title);
-    if (d.notes) a.append(Object.assign(document.createElement('span'), { className: 'badge', textContent: d.notes, title: `${d.notes} note${d.notes > 1 ? 's' : ''}` }));
     const acts = document.createElement('span');
     acts.className = 'acts';
     const more = button('more', 'More actions', () => openMenu(d, more));
@@ -140,37 +146,44 @@ export function mountPanel({ openId, open, svgFor, status }) {
     return li;
   }
 
-  // Row actions menu, opened by a row's More button. A popover: outside click and Esc close it.
+  // One popover menu for the row More buttons and the view button. Outside click and Esc close it.
   const rowMenu = $('row-menu');
+  let menuAnchor = null;
+  // checked: undefined for a plain item, true/false for a radio item.
+  function item(name, label, run, checked) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.role = checked === undefined ? 'menuitem' : 'menuitemradio'; b.innerHTML = `<span>${icon(name)}${label}</span>`;
+    if (checked !== undefined) b.ariaChecked = checked;
+    b.onclick = () => { rowMenu.hidePopover(); run(); };
+    return b;
+  }
+  function showMenu(anchor, items) {
+    rowMenu.replaceChildren(...items);
+    menuAnchor = anchor;
+    rowMenu.showPopover();
+    const r = anchor.getBoundingClientRect(), h = rowMenu.offsetHeight;
+    rowMenu.style.left = Math.max(4, Math.min(r.left, innerWidth - rowMenu.offsetWidth - 4)) + 'px';
+    rowMenu.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(4, r.top - 4 - h) : r.bottom + 4) + 'px';
+    (rowMenu.querySelector('[aria-checked="true"]') ?? rowMenu.querySelector('button')).focus();
+  }
   function openMenu(d, anchor) {
-    const item = (name, label, run) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.role = 'menuitem'; b.innerHTML = `<span>${icon(name)}${label}</span>`;
-      b.onclick = () => { rowMenu.hidePopover(); run(); };
-      return b;
-    };
-    rowMenu.replaceChildren(
+    menuFor = d.id;
+    anchor.closest('li').classList.add('menu-open');
+    showMenu(anchor, [
       item('pin', d.pinned ? 'Unpin' : 'Pin', () => patch(d, { pinned: !d.pinned })),
       item('rename', 'Rename', () => { renaming = d.id; draw(); const r = list.querySelector('.rename'); r.focus(); r.select(); }),
       item('export', 'Export SVG', () => exportSvg(d)),
       item('archive', d.archived ? 'Unarchive' : 'Archive', () => patch(d, { archived: !d.archived })),
       item('delete', 'Delete…', () => askDelete(d)),
-    );
-    menuFor = d.id;
-    anchor.closest('li').classList.add('menu-open');
-    rowMenu.showPopover();
-    const r = anchor.getBoundingClientRect(), h = rowMenu.offsetHeight;
-    rowMenu.style.left = Math.max(4, Math.min(r.left, innerWidth - rowMenu.offsetWidth - 4)) + 'px';
-    rowMenu.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(4, r.top - 4 - h) : r.bottom + 4) + 'px';
-    rowMenu.querySelector('button').focus();
+    ]);
   }
   rowMenu.addEventListener('toggle', e => {
     if (e.newState !== 'closed') return;
     const id = menuFor;
     menuFor = null;
     list.querySelector('.menu-open')?.classList.remove('menu-open');
-    if (document.activeElement === document.body)            // Esc or outside click: back to the row's More button
-      list.querySelector(`a[data-id="${id}"]`)?.closest('li').querySelector('.act')?.focus();
+    if (document.activeElement === document.body)            // Esc or outside click: back to the button that opened it
+      (id ? list.querySelector(`a[data-id="${id}"]`)?.closest('li').querySelector('.act') : menuAnchor)?.focus();
   });
   rowMenu.addEventListener('keydown', e => {
     e.stopPropagation();                                    // not the viewer's shortcut keys
@@ -191,8 +204,7 @@ export function mountPanel({ openId, open, svgFor, status }) {
       const h = document.createElement('button');
       h.type = 'button'; h.className = 'project'; h.dataset.group = key; h.setAttribute('aria-expanded', open);
       h.innerHTML = '<svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6l-6 6"/></svg>';
-      h.append(Object.assign(document.createElement('span'), { textContent: project ? folderName(project) : 'Pinned' }),
-               Object.assign(document.createElement('span'), { className: 'count', textContent: ds.length }));
+      h.append(Object.assign(document.createElement('span'), { textContent: project ? folderName(project) : 'Pinned' }));
       h.title = project ?? 'Pinned drafts of every project';
       const ul = document.createElement('ul');
       ul.hidden = !open;
