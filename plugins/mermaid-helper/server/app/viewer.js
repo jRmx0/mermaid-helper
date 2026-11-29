@@ -57,6 +57,7 @@ async function render(focus) {
   try { ({ svg } = await mermaidRender(code)); if (id !== draftId) return; lastSvg = svg; }
   catch (e) {                                                   // keep the last good diagram on screen under the error
     if (id !== draftId) return;                                 // another draft opened meanwhile
+    if (!pz) box.replaceChildren();                             // what is on screen is another draft's diagram
     const { message, line } = errorResult(src, e);
     sourcePanel.error(rev, line);
     showError(`Render failed${line ? ` at line ${line}` : ''} (rev ${rev}):\n${message}`);
@@ -87,7 +88,7 @@ async function render(focus) {
 let lastSvg = null;
 const panel = mountPanel({
   openId: draftId,
-  open: id => openDraft(id, true),
+  open: (id, title) => openDraft(id, true, title),
   status: showStatus,
   async svgFor(d) {
     if (d.id === draftId && lastSvg && !gone) return lastSvg;
@@ -158,7 +159,7 @@ const following = () => rev === latest;
 function setRevs(list) { revs = list; latest = revs.at(-1)?.rev ?? 0; }
 function updateBar() {
   $('revbar').hidden = !latest;
-  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(`rev ${r.rev} of ${latest}`, r.rev, false, r.rev === rev)));
+  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(`rev ${r.rev}`, r.rev, false, r.rev === rev)));
   $('restore').hidden = $('newer').hidden = !ro();
   document.querySelectorAll('#tools button').forEach(b => { if (b.id !== 'undo' && b.id !== 'redo') b.disabled = ro(); });
   if (ro()) { closeText(false); draft = null; setTool('select'); }
@@ -400,7 +401,7 @@ function revLabel(a) {
 function drawAnnotations() {
   const sel = [...selected].sort().join();                  // the selection is saved too (Note.selected)
   if (sel !== lastSel) { lastSel = sel; selDirty = true; schedule(); }
-  if (!box.querySelector('.svg-pan-zoom_viewport')) return;
+  if (!pz || !box.querySelector('.svg-pan-zoom_viewport')) return;   // !pz: nothing drawn, or the last draft's SVG
   const g = layer(), list = shown();
   const kids = [...list.map(shape), ...list.filter(a => a.rev < rev).map(revLabel), ...(draft ? [shape(draft)] : [])];
   const ea = editing && !ro() && anns.find(a => a.id === editing);
@@ -801,9 +802,12 @@ try {
 let opening = 0;
 async function showDraft(t) {
   if (!draftId) { document.title = 'mermaid-helper'; sourcePanel.hide(); return showMessage('No draft open.'); }
+  // Not found or failed: clear what the previous draft left on screen (openDraft keeps it until the new one is drawn).
+  const blank = () => { box.replaceChildren(); $('tools').hidden = $('revbar').hidden = nameBox.hidden = true; sourcePanel.hide(); };
   try {
     const d = await loadDraft();
-    if (!d || t !== opening) return;
+    if (t !== opening) return;
+    if (!d) return blank();
     showName(d.draft.title);
     setRevs(d.draft.revisions);
     setSource(d.source, latest);
@@ -815,12 +819,13 @@ async function showDraft(t) {
     await render();
     setTool('select');
     updateBar();
-  } catch (e) { if (t === opening) showError(String(e?.message || e)); }
+  } catch (e) { if (t === opening) { blank(); showError(String(e?.message || e)); } }
 }
 
 // Open another draft in this tab without reloading: save the notes of the one being left, reset the per-draft state, load.
 // push: add a history entry (a click in the panel); false for Back/Forward, where the URL already changed.
-async function openDraft(id, push) {
+// The top bar, toolbar and old diagram stay on screen until the new draft replaces them, so nothing flickers.
+async function openDraft(id, push, title) {
   if (id === draftId) return;
   const t = ++opening;
   closeText(true);
@@ -838,9 +843,10 @@ async function openDraft(id, push) {
   anns = []; undoStack = []; redoStack = []; selected = new Set(); editing = null; draft = null;
   seq = 0; lastSel = '';
   src = ''; rev = 0; lastSvg = null; setRevs([]); collapsed.clear();
-  pz?.destroy(); pz = null; box.replaceChildren();
+  pz?.destroy(); pz = null;                                 // the old SVG stays until render() replaces it; next draw fits
   showError(''); showMessage(''); showStatus('');
-  $('tools').hidden = $('revbar').hidden = nameBox.hidden = true;
+  if (title) showName(title);
+  if (!id) { box.replaceChildren(); $('tools').hidden = $('revbar').hidden = nameBox.hidden = true; }
   sourcePanel.reset();
   panel.setCurrent(id);
   connect();

@@ -55,7 +55,7 @@ Drafts are permanent and grouped by project. In a new session, ask the agent to 
 
 - **Diagram:** zoom, pan, collapse containers. A new revision redraws in place.
 - **Note tools:** pen, arrow, rectangle, ellipse, text, in five named colors (red, yellow, green, blue, white), so you can say "the red note". Arrows record the elements at tail and head; shapes record what they cover. Notes carry forward: a note stays on every later revision until you delete it; notes from an older revision appear faded with a `rev N` label. The agent is told to treat notes drawn on its latest revision first and to ask if an old one is unclear.
-- **Revisions:** the selector (`rev 7 of 7`) steps through history. On the latest revision the tab follows new saves; on an older one it shows a "newer revision available" chip. Old revisions are read-only and show the notes that existed then. **Restore** saves an old revision's source as a new revision (notes are untouched).
+- **Revisions:** the selector (`rev 7`) steps through history. On the latest revision the tab follows new saves; on an older one it shows a "newer revision available" chip. Old revisions are read-only and show the notes that existed then. **Restore** saves an old revision's source as a new revision (notes are untouched).
 - **Drafts side panel (left):** all drafts grouped by project, pinned first, live search by title. Pin, Archive, Rename, Delete (with confirmation) and Export SVG. Click opens in the tab, Ctrl+click in a new one.
 - **Source panel (right, read-only):** highlighted source with line numbers, the render-error line marked, a diff against the previous revision, and Copy. You cannot edit the source in the viewer; the agent does that.
 

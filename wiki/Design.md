@@ -121,7 +121,7 @@ Three areas, one page per draft (`/view/<id>`); `/` shows the side panel with no
 - **Top bar (over the diagram, spans the space of collapsed panels):** panel toggles, the draft name (edit it to rename the draft) and the revision selector.
 - **Drafts side panel (left, collapsible):** grouped by project, pinned first, then most recently changed. Updates live. Search by title. A row's More button (shown on hover) opens its actions: Pin, Rename, Export SVG, Archive, Delete (with confirmation). Click opens the draft in the same tab without reloading the page (Back and Forward work), Ctrl+click in a new tab.
 - **Diagram (centre):** zoom, pan, collapsible containers, note tools (pen, arrow, rectangle, ellipse, text). Redraws in place on a new revision and keeps zoom, pan and collapsed containers.
-  - Revision selector (`rev 7 of 7`). Follows new revisions only while on the latest; on an older one shows a "newer revision available" chip.
+  - Revision selector (`rev 7`). Follows new revisions only while on the latest; on an older one shows a "newer revision available" chip.
   - Notes carry forward (user's decision): a note stays on every later revision until the user deletes it. Notes drawn on an older revision are shown faded with a `rev N` label. New notes always go on the latest revision.
   - Old revisions are read-only (no new notes) and show the notes that existed at that revision.
   - Restore saves an old revision's source as a new revision.

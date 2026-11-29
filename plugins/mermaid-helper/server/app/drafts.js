@@ -65,7 +65,7 @@ export function mountPanel({ openId, open, svgFor, status }) {
     const a = e.target.closest('a[data-id]');
     if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    open(a.dataset.id);
+    open(a.dataset.id, a.querySelector('.title').textContent);
   });
   $('drafts-search').oninput = draw;
   $('drafts-archived').onchange = draw;

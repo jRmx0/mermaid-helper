@@ -155,6 +155,6 @@ export function mountSource({ draftId }) {
       draw();
     },
     hide() { panel.hidden = $('source-toggle').hidden = true; },
-    reset() { prev.clear(); rev = 0; source = ''; errLine = null; note.hidden = true; code.replaceChildren(); },
+    reset() { prev.clear(); rev = 0; source = ''; errLine = null; note.hidden = true; },   // the old text stays until show()
   };
 }
