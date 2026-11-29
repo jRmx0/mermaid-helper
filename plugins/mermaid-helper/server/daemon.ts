@@ -426,6 +426,13 @@ export function startDaemon(opts: DaemonOptions) {
 if (import.meta.main) {
   const root = process.env.MERMAID_HELPER_ROOT || join(homedir(), ".mermaid-helper");
   const port = Number(process.env.MERMAID_HELPER_PORT || 4178);
-  const d = startDaemon({ root, port, onShutdown: () => process.exit(0) });
-  console.error(`mermaid-helper daemon on ${d.url}, data in ${d.root}`);
+  try {
+    const d = startDaemon({ root, port, onShutdown: () => process.exit(0) });
+    console.error(`${new Date().toISOString()} mermaid-helper daemon on ${d.url}, data in ${d.root}`);
+  } catch (e) {
+    if ((e as { code?: string }).code !== "EADDRINUSE") throw e;
+    // Another daemon won the race for the port; the adapters reuse it.
+    console.error(`${new Date().toISOString()} mermaid-helper: port ${port} already in use, exiting.`);
+    process.exit(0);
+  }
 }
