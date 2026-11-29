@@ -5,14 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mermaid-helper</title>
 <style>
-  /* Layout: [left panel] [stage] [right panel]. The drafts panel is drafts.js, the source panel source.js.
+  /* Layout: [left panel] [top bar over the stage] [right panel]. The drafts panel is drafts.js, the source panel source.js.
+     A collapsed panel is gone entirely; its toggle moves into the top bar. Panels resize by dragging their inner edge.
      The diagram fills the stage; a right-click menu holds view actions; a bottom toolbar holds annotation tools. */
   :root { --bg: #1e1d2a; --fg: #e8e7f0; --line: #34324a; --menu: #2a2939; --hover: #383650; --active: #3b3a5c; --accent: #818cf8; color-scheme: dark; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--fg); font: 14px Inter, system-ui, sans-serif; }
   [hidden] { display: none !important; }
   #layout { display: flex; height: 100%; }
-  #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  #center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  /* Top bar: toggles of collapsed panels, draft name, revision. */
+  #topbar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; box-sizing: border-box;
+            background: var(--menu); border-bottom: 1px solid var(--line); min-width: 0; }
+  #top-left, #top-right { display: flex; }
+  #top-right { margin-left: auto; }
+  #draft-name { font: inherit; font-weight: 600; color: var(--fg); background: none; border: 1px solid transparent; border-radius: 6px;
+                padding: 4px 6px; field-sizing: content; min-width: 4em; max-width: 45%; text-overflow: ellipsis; }
+  #draft-name:hover { border-color: var(--line); }
+  #draft-name:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+  .toggle { width: 28px; height: 28px; display: grid; place-items: center; font: inherit; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  .toggle:hover { background: var(--hover); }
+  .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .resizer { position: absolute; z-index: 1; top: 0; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; }
+  #left-panel .resizer { right: -3px; }
+  #right-panel .resizer { left: -3px; }
+  .resizer:hover, .resizer:focus-visible, .resizer.dragging { background: var(--accent); opacity: .5; outline: none; }
   #diagram { position: absolute; inset: 0; cursor: default; }
   #diagram.panning, #diagram.panning * { cursor: grabbing !important; }
   #marquee { position: fixed; z-index: 4; pointer-events: none; border: 1px dashed var(--accent); background: rgba(129, 140, 248, .12); }
@@ -30,15 +48,18 @@
   #offscreen { position: fixed; left: -100000px; top: 0; width: 1600px; visibility: hidden; pointer-events: none; }
 
   .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  #menu { position: fixed; min-width: 140px; padding: 4px; background: var(--menu); border: 1px solid var(--line);
+  .menu { position: fixed; min-width: 140px; padding: 4px; background: var(--menu); border: 1px solid var(--line);
           border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.4); display: flex; flex-direction: column; z-index: 10; }
-  #menu button { all: unset; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 6px 10px; border-radius: 5px; cursor: pointer; }
-  #menu button:hover { background: var(--hover); }
-  #menu .group { padding: 6px 10px 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .5; }
-  #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-  #menu span { display: flex; align-items: center; gap: 8px; }
-  #menu .icon { width: 16px; height: 16px; opacity: .85; }
-  #menu kbd { font: 12px ui-monospace, monospace; opacity: .6; }
+  .menu button { all: unset; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 6px 10px; border-radius: 5px; cursor: pointer; }
+  .menu button:hover { background: var(--hover); }
+  .menu .group { padding: 6px 10px 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .5; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+  .menu span { display: flex; align-items: center; gap: 8px; }
+  .menu .icon { width: 16px; height: 16px; opacity: .85; }
+  .menu kbd { font: 12px ui-monospace, monospace; opacity: .6; }
+  .menu[popover] { inset: auto; margin: 0; color: var(--fg); }
+  .menu[popover]:not(:popover-open) { display: none; }
+  .menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   #tools { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px;
            padding: 4px; background: var(--menu); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.4); z-index: 5; }
@@ -56,29 +77,25 @@
   #text-input { position: fixed; z-index: 6; background: transparent; border: 0; padding: 0; margin: 0;
                 outline: 1px dashed var(--accent); outline-offset: 3px; resize: none; overflow: hidden; white-space: pre;
                 font: 16px/20px Inter, system-ui, sans-serif; min-width: 80px; }
-  /* Revision selector, top left of the stage. */
-  #revbar { position: absolute; z-index: 5; top: 12px; left: 16px; display: flex; gap: 6px; align-items: center; }
+  /* Revision selector, in the top bar. */
+  #revbar { display: flex; gap: 6px; align-items: center; min-width: 0; }
   #revbar select, #revbar button { font: inherit; font-size: 13px; color: var(--fg); background: var(--menu); border: 1px solid var(--line);
-                                   border-radius: 7px; padding: 5px 8px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+                                   border-radius: 7px; padding: 5px 8px; cursor: pointer; min-width: 0; }
   #revbar button:hover, #revbar select:hover { background: var(--hover); }
   #revbar #newer { border-color: var(--accent); color: var(--accent); }
-  #error { position: absolute; z-index: 3; top: 52px; left: 16px; right: 16px; margin: 0; padding: 8px 12px; border-radius: 8px;
+  #error { position: absolute; z-index: 3; top: 12px; left: 16px; right: 16px; margin: 0; padding: 8px 12px; border-radius: 8px;
            background: rgba(30, 29, 42, .92); border: 1px solid #7f1d1d; color: #fca5a5; white-space: pre-wrap; font-family: ui-monospace, monospace; }
   #message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; opacity: .7; font-size: 16px; }
-  /* Drafts panel (left). Collapsed: a narrow strip with the toggle. Narrow window: the open panel overlays the stage. */
-  #left-panel { position: relative; z-index: 8; flex: 0 0 280px; display: flex; flex-direction: column; min-height: 0;
+  /* Drafts panel (left). --w is the dragged width. Narrow window: the open panel overlays the stage. */
+  #left-panel { position: relative; z-index: 8; flex: 0 0 var(--w, 280px); display: flex; flex-direction: column; min-height: 0; min-width: 0;
                 background: var(--menu); border-right: 1px solid var(--line); }
-  #left-panel.collapsed { flex-basis: 44px; }
-  #left-panel.collapsed #drafts-body, #left-panel.collapsed h2 { display: none; }
+  #left-panel.collapsed, #right-panel.collapsed { display: none; }
   @media (max-width: 700px) {
-    #left-panel:not(.collapsed) { position: absolute; top: 0; bottom: 0; left: 0; width: min(280px, 100vw); box-shadow: 6px 0 20px rgba(0,0,0,.4); }
-    #layout { padding-left: 44px; box-sizing: border-box; }   /* the strip's place, kept while the panel overlays */
-    #left-panel.collapsed { position: absolute; top: 0; bottom: 0; left: 0; width: 44px; }
+    #left-panel { position: absolute; top: 0; bottom: 0; left: 0; width: min(var(--w, 280px), 100vw); box-shadow: 6px 0 20px rgba(0,0,0,.4); }
   }
   .panel-head { display: flex; align-items: center; gap: 6px; padding: 8px; }
   .panel-head h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
-  #left-panel button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
-  #panel-toggle { width: 28px; height: 28px; }
+  #left-panel button:not(.toggle) { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
   #left-panel button:hover { background: var(--hover); }
   #left-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   #drafts-body { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; padding: 0 8px 8px; }
@@ -101,7 +118,7 @@
   .draft .rename { flex: 1; margin: 2px 0; }
   /* Row actions appear on hover or keyboard focus, over the time and badge. */
   .acts { display: none; position: absolute; right: 2px; background: var(--hover); border-radius: 6px; }
-  .draft:hover .acts, .draft:focus-within .acts { display: flex; }
+  .draft:hover .acts, .draft:focus-within .acts, .draft.menu-open .acts { display: flex; }
   .acts .act { width: 26px; height: 26px; }
   .acts .icon { width: 15px; height: 15px; }
   #drafts-empty { opacity: .6; font-size: 13px; padding: 6px; margin: 0; }
@@ -112,22 +129,17 @@
   #delete-dialog button { font: inherit; color: var(--fg); background: var(--hover); border: 1px solid var(--line); border-radius: 7px; padding: 6px 14px; cursor: pointer; }
   #delete-dialog button.danger { background: #7f1d1d; border-color: #b91c1c; }
   #delete-dialog button:focus-visible { outline: 2px solid var(--accent); }
-  /* Source panel (right), read-only. Collapsed and narrow window (overlay below 1000px, it is wider): as the drafts panel, mirrored. */
-  #right-panel { position: relative; z-index: 8; flex: 0 0 min(420px, 40vw); display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  /* Source panel (right), read-only. Narrow window (overlay below 1000px, it is wider): as the drafts panel, mirrored. */
+  #right-panel { position: relative; z-index: 8; flex: 0 0 var(--w, min(420px, 40vw)); display: flex; flex-direction: column; min-height: 0; min-width: 0;
                  background: var(--menu); border-left: 1px solid var(--line); }
-  #right-panel.collapsed { flex-basis: 44px; }
-  #right-panel.collapsed #source-body, #right-panel.collapsed h2, #right-panel.collapsed .src-act { display: none; }
   @media (max-width: 1000px) {
-    #right-panel:not(.collapsed) { position: absolute; top: 0; bottom: 0; right: 0; width: min(420px, 100vw); box-shadow: -6px 0 20px rgba(0,0,0,.4); }
-    #layout:has(#right-panel:not([hidden])) { padding-right: 44px; }
-    #right-panel.collapsed { position: absolute; top: 0; bottom: 0; right: 0; width: 44px; }
+    #right-panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(var(--w, 420px), 100vw); box-shadow: -6px 0 20px rgba(0,0,0,.4); }
   }
   #right-panel .panel-head h2 { flex: 1; }
-  #right-panel button { font: inherit; font-size: 12px; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  #right-panel button:not(.toggle) { font: inherit; font-size: 12px; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; }
   #right-panel button:hover:not(:disabled) { background: var(--hover); }
   #right-panel button:disabled { opacity: .35; cursor: default; }
   #right-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  #source-toggle { width: 28px; height: 28px; display: grid; place-items: center; }
   .src-act { padding: 5px 8px; border: 1px solid var(--line) !important; }
   #source-diff[aria-pressed="true"] { background: var(--active); color: var(--accent); }
   #source-copy.done { color: #86efac; border-color: #166534 !important; }
@@ -154,7 +166,7 @@
 <div id="layout">
   <aside id="left-panel" aria-label="Drafts">
     <div class="panel-head">
-      <button id="panel-toggle" type="button" aria-controls="drafts-body" aria-label="Drafts panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4v16"/></svg></button>
+      <button id="panel-toggle" class="toggle" type="button" aria-controls="drafts-body" aria-label="Drafts panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4v16"/></svg></button>
       <h2>Drafts</h2>
     </div>
     <div id="drafts-body">
@@ -163,17 +175,24 @@
       <ul id="drafts-list"></ul>
       <p id="drafts-empty" hidden></p>
     </div>
+    <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize drafts panel" tabindex="0"></div>
   </aside>
-  <main id="stage">
-    <div id="diagram"></div>
-    <p id="message" hidden></p>
-    <p id="error" hidden></p>
-    <p id="status" hidden></p>
+  <div id="center">
+  <header id="topbar">
+    <span id="top-left"></span>
+    <input id="draft-name" type="text" maxlength="200" aria-label="Draft name" title="Rename this draft" spellcheck="false" autocomplete="off" hidden>
     <div id="revbar" hidden>
       <select id="rev" aria-label="Revision" title="Revision"></select>
       <button id="restore" title="Save this revision's source as a new latest revision" hidden>Restore</button>
       <button id="newer" title="Go to the latest revision" hidden>Newer revision available</button>
     </div>
+    <span id="top-right"></span>
+  </header>
+  <main id="stage">
+    <div id="diagram"></div>
+    <p id="message" hidden></p>
+    <p id="error" hidden></p>
+    <p id="status" hidden></p>
     <div id="tools" role="toolbar" aria-label="Annotation tools" hidden>
       <button data-tool="select" title="Select and move (V)" aria-label="Select and move"><svg class="icon" viewBox="0 0 24 24"><path d="M5 3l14 7l-6 2l-2 6z"/></svg></button>
       <button data-tool="pen" title="Pen (P)" aria-label="Pen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg></button>
@@ -192,9 +211,10 @@
       <button id="trash" title="Delete selected, or clear all (Del)" aria-label="Delete"><svg class="icon" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg></button>
     </div>
   </main>
+  </div>
   <aside id="right-panel" aria-label="Source" hidden>
     <div class="panel-head">
-      <button id="source-toggle" type="button" aria-controls="source-body" aria-label="Source panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/></svg></button>
+      <button id="source-toggle" class="toggle" type="button" hidden aria-controls="source-body" aria-label="Source panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/></svg></button>
       <h2>Source</h2>
       <button id="source-diff" class="src-act" type="button" aria-pressed="false" title="Show changes against the previous revision">Diff</button>
       <button id="source-copy" class="src-act" type="button" title="Copy this revision's full source">Copy</button>
@@ -203,12 +223,13 @@
       <p id="source-note" hidden></p>
       <pre id="source-code" tabindex="0" aria-label="Diagram source"></pre>
     </div>
+    <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize source panel" tabindex="0"></div>
   </aside>
 </div>
 <div id="marquee" hidden></div>
 <div id="offscreen" aria-hidden="true"></div>
 
-<div id="menu" role="menu" hidden>
+<div id="menu" class="menu" role="menu" hidden>
   <div class="group" role="presentation">View</div>
   <button id="fit" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8v-2a2 2 0 0 1 2 -2h2"/><path d="M4 16v2a2 2 0 0 0 2 2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M16 20h2a2 2 0 0 0 2 -2v-2"/></svg>Fit to window</span><kbd>1</kbd></button>
   <button id="actual" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-6 -6"/><path d="M3.268 12.043a7.017 7.017 0 0 0 6.634 4.957a7.012 7.012 0 0 0 7.043 -6.131a7 7 0 0 0 -5.314 -7.672a7.021 7.021 0 0 0 -8.241 4.403"/><path d="M3 4v4h4"/></svg>Actual size</span><kbd>2</kbd></button>
@@ -218,6 +239,7 @@
   <button class="containers" id="collapse-all" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l4 0l0 -4"/><path d="M3 3l6 6"/><path d="M5 15l4 0l0 4"/><path d="M3 21l6 -6"/><path d="M19 9l-4 0l0 -4"/><path d="M15 9l6 -6"/><path d="M19 15l-4 0l0 4"/><path d="M15 15l6 6"/></svg>Collapse all</span><kbd>3</kbd></button>
   <button class="containers" id="expand-all" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4l4 0l0 4"/><path d="M14 10l6 -6"/><path d="M8 20l-4 0l0 -4"/><path d="M4 20l6 -6"/><path d="M16 20l4 0l0 -4"/><path d="M14 14l6 6"/><path d="M8 4l-4 0l0 4"/><path d="M4 4l6 6"/></svg>Expand all</span><kbd>4</kbd></button>
 </div>
+<div id="row-menu" class="menu" role="menu" popover></div>
 <textarea id="text-input" hidden spellcheck="false" rows="1"></textarea>
 <dialog id="delete-dialog" aria-labelledby="delete-heading">
   <h2 id="delete-heading">Delete draft?</h2>

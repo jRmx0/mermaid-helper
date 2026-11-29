@@ -117,13 +117,15 @@ flowchart LR
 
 Three areas, one page per draft (`/view/<id>`); `/` shows the side panel with no draft open. Any number of tabs, on the same or different drafts.
 
-- **Drafts side panel (left, collapsible):** grouped by project, pinned first, then most recently changed. Updates live. Search by title. Actions: Pin, Archive, Delete (with confirmation), Rename, Export SVG. Click opens in the tab, Ctrl+click in a new tab.
+- **Side panels:** both resize by dragging their inner edge (or arrow keys on it); widths are kept per browser. A collapsed panel takes no space; its toggle moves into the top bar.
+- **Top bar (over the diagram, spans the space of collapsed panels):** panel toggles, the draft name (edit it to rename the draft) and the revision selector.
+- **Drafts side panel (left, collapsible):** grouped by project, pinned first, then most recently changed. Updates live. Search by title. A row's More button (shown on hover) opens its actions: Pin, Rename, Export SVG, Archive, Delete (with confirmation). Click opens in the tab, Ctrl+click in a new tab.
 - **Diagram (centre):** zoom, pan, collapsible containers, note tools (pen, arrow, rectangle, ellipse, text). Redraws in place on a new revision and keeps zoom, pan and collapsed containers.
   - Revision selector (`rev 7 of 7`). Follows new revisions only while on the latest; on an older one shows a "newer revision available" chip.
   - Notes carry forward (user's decision): a note stays on every later revision until the user deletes it. Notes drawn on an older revision are shown faded with a `rev N` label. New notes always go on the latest revision.
   - Old revisions are read-only (no new notes) and show the notes that existed at that revision.
   - Restore saves an old revision's source as a new revision.
-- **Source panel (right, read-only):** Shiki highlighting with its `mermaid` grammar, line numbers, the render-error line highlighted, a diff toggle against the previous revision, and a Copy button.
+- **Source panel (right, read-only):** Shiki highlighting with its `mermaid` grammar (a diagram type the grammar does not know, such as `agentflow-beta`, is highlighted as a flowchart), line numbers, the render-error line highlighted, a diff toggle against the previous revision, and a Copy button.
 - Notes are saved to the daemon, already enriched with what they cover (`covers`, `nearest`, `from`, `pointsTo`) and with the containers that were collapsed when the note was drawn, so the agent can read them with no tab open. Collapse state itself is per tab and not shared (builder's call).
 - `draft_get_notes` returns all current notes, each with the revision it was drawn on, so the agent can tell which predate its last change. After each save the daemon broadcasts the full notes list and every tab on that draft replaces its copy.
 - Shows a clear message when the CDN cannot be reached.

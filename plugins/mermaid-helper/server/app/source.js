@@ -28,6 +28,21 @@ export function frontmatterLines(lines) {
   return end < 0 ? 0 : end + 1;
 }
 
+// Index of the line with the diagram keyword: the first one that is not blank or a %% comment, -1 when there is none.
+export const keywordLine = lines => lines.findIndex(l => l.trim() && !l.trim().startsWith('%%'));
+
+// Shiki's mermaid grammar matches only the diagram types it knows; any other (agentflow-beta) gets no colors at all.
+// Then tokenize it as a flowchart, the closest syntax, and put the real keyword back. tok(lines, lang) -> token lines.
+function tokBody(lines, tok) {
+  const out = tok(lines, 'mermaid'), k = keywordLine(lines);
+  if (k < 0 || new Set(out.flat().map(t => t.color)).size > 1) return out;
+  const kw = lines[k].trim().split(/\s/)[0], swapped = lines.with(k, lines[k].replace(kw, 'flowchart'));
+  const res = tok(swapped, 'mermaid');
+  const t = res[k].find(t => t.content.includes('flowchart'));
+  if (t) t.content = t.content.replace('flowchart', kw);
+  return res;
+}
+
 // ---------- DOM ----------
 const CDN = 'https://cdn.jsdelivr.net/npm/', SHIKI = '4.6.0', THEME = 'tokyo-night';
 const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
@@ -56,14 +71,17 @@ export function mountSource({ draftId }) {
   try { stored = localStorage.getItem('mh-source'); } catch {}
   setOpen(stored ? stored === 'open' : !(innerWidth && narrow.matches));
   function setOpen(open) {
+    const t = $('source-toggle');
     panel.classList.toggle('collapsed', !open);
-    $('source-toggle').setAttribute('aria-expanded', open);
-    $('source-toggle').title = open ? 'Hide source' : 'Show source';
+    if (open) panel.querySelector('.panel-head').prepend(t); else $('top-right').append(t);   // collapsed: in the top bar
+    t.setAttribute('aria-expanded', open);
+    t.title = open ? 'Hide source' : 'Show source';
     dispatchEvent(new Event('resize'));                     // the stage changed size: let the diagram refit
   }
   $('source-toggle').onclick = () => {
     const open = panel.classList.contains('collapsed');
     setOpen(open);
+    $('source-toggle').focus();                             // moving the button dropped its focus
     try { localStorage.setItem('mh-source', open ? 'open' : 'closed'); } catch {}
     if (open) scrollToError();
   };
@@ -73,7 +91,7 @@ export function mountSource({ draftId }) {
     if (!shiki) return lines.map(esc);
     const fm = frontmatterLines(lines);
     const tok = (part, lang) => part.length ? shiki.codeToTokensBase(part.join('\n'), { lang, theme: THEME }) : [];
-    return [...tok(lines.slice(0, fm), 'yaml'), ...tok(lines.slice(fm), 'mermaid')].map(line => line.map(t =>
+    return [...tok(lines.slice(0, fm), 'yaml'), ...tokBody(lines.slice(fm), tok)].map(line => line.map(t =>
       `<span style="color:${t.color}${t.fontStyle & 1 ? ';font-style:italic' : ''}${t.fontStyle & 2 ? ';font-weight:600' : ''}">${esc(t.content)}</span>`).join(''));
   };
   const row = (op, n, html) => `<div class="src-line ${op}"${op !== 'del' ? ` data-n="${n}"` : ''}><span class="no">${n}</span><span class="code">${html || ' '}</span></div>`;
@@ -126,7 +144,7 @@ export function mountSource({ draftId }) {
     show(r, s) {
       if (r !== rev) errLine = null;
       prev.set(r, s);
-      rev = r; source = s; panel.hidden = false;
+      rev = r; source = s; panel.hidden = $('source-toggle').hidden = false;
       load();
       draw();
     },
@@ -135,6 +153,6 @@ export function mountSource({ draftId }) {
       errLine = line;
       draw();
     },
-    hide() { panel.hidden = true; },
+    hide() { panel.hidden = $('source-toggle').hidden = true; },
   };
 }

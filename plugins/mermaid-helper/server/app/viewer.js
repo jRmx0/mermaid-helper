@@ -96,6 +96,55 @@ const panel = mountPanel({
 // ---------- Source panel ----------
 const sourcePanel = mountSource({ draftId });
 
+// ---------- Top bar and panel widths ----------
+// Typing in the top bar (name, revision select) is not the viewer's shortcut keys.
+$('topbar').addEventListener('keydown', e => e.stopPropagation());
+
+// Draft name: shows the title (kept live from the drafts list) and renames the draft on Enter or leaving the field.
+const nameBox = $('draft-name');
+function showName(title) {
+  document.title = title;
+  if (document.activeElement !== nameBox) nameBox.value = title;
+  nameBox.hidden = false;
+}
+nameBox.onkeydown = e => {
+  if (e.key === 'Enter') nameBox.blur();
+  if (e.key === 'Escape') { nameBox.value = document.title; nameBox.blur(); }
+};
+nameBox.onblur = async () => {
+  const title = nameBox.value.trim();
+  if (!title || title === document.title) return void (nameBox.value = document.title);
+  const res = await fetch(`/api/drafts/${draftId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })
+    .catch(e => ({ ok: false, statusText: e.message }));
+  if (res.ok) return showName(title);                       // the drafts event confirms it shortly
+  nameBox.value = document.title;
+  const body = res.json ? await res.json().catch(() => null) : null;
+  showStatus(`Cannot rename: ${body?.error?.message || res.statusText}`);
+};
+
+// Side panels resize by dragging their inner edge (or arrow keys on it); the width is kept per browser.
+for (const [id, dir] of [['left-panel', 1], ['right-panel', -1]]) {
+  const p = $(id), grip = p.querySelector('.resizer'), key = 'mh-w-' + id;
+  const setW = w => p.style.setProperty('--w', Math.round(Math.max(180, Math.min(innerWidth * 0.7, w))) + 'px');
+  const save = () => { try { localStorage.setItem(key, p.offsetWidth); } catch {} dispatchEvent(new Event('resize')); };
+  try { const w = +localStorage.getItem(key); if (w) setW(w); } catch {}
+  grip.onpointerdown = e => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('dragging');
+    const x0 = e.clientX, w0 = p.offsetWidth;
+    grip.onpointermove = m => setW(w0 + dir * (m.clientX - x0));
+    grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = grip.onpointerup = grip.onpointercancel = null; grip.classList.remove('dragging'); save(); };
+  };
+  grip.onkeydown = e => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (!step) return;
+    e.preventDefault(); e.stopPropagation();                // arrows would pan the diagram
+    setW(p.offsetWidth + dir * step);
+    save();
+  };
+}
+
 // ---------- Revisions ----------
 // rev is the revision on screen, latest the newest one. Older revisions are read-only (ro): no note edits, no selection.
 // A new revision is followed only while on the latest; otherwise the "newer revision available" chip appears.
@@ -185,8 +234,8 @@ function connect() {
     panel.update(all);
     if (!draftId || gone || !rev) return;
     const d = all.find(x => x.id === draftId);
-    if (d) document.title = d.title;
-    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = true; sourcePanel.hide(); pz = null; }
+    if (d) showName(d.title);
+    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = nameBox.hidden = true; sourcePanel.hide(); pz = null; }
   });
   es.onerror = () => {
     showStatus('Daemon not reachable, reconnecting…');
@@ -747,7 +796,7 @@ else {
   try {
     const d = await loadDraft();
     if (d) {
-      document.title = d.draft.title;
+      showName(d.draft.title);
       setRevs(d.draft.revisions);
       setSource(d.source, latest);
       applyNotes(d.notes.seq, d.notes.notes);

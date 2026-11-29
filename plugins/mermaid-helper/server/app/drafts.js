@@ -39,6 +39,7 @@ const ICONS = {
   rename: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>',
   export: '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>',
   archive: '<path d="M3 4m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-10"/><path d="M10 12l4 0"/>',
+  more: '<path d="M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>',
   delete: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/>',
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -47,21 +48,24 @@ const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">$
 // status(text) shows a message in the viewer's status chip.
 export function mountPanel({ openId, svgFor, status }) {
   const $ = id => document.getElementById(id), panel = $('left-panel'), list = $('drafts-list');
-  let drafts = [], renaming = null, pendingDelete = null;
+  let drafts = [], renaming = null, pendingDelete = null, menuFor = null;
   const narrow = matchMedia('(max-width: 700px)');
   let stored = null;
   try { stored = localStorage.getItem('mh-panel'); } catch {}
   setOpen(stored ? stored === 'open' : !(innerWidth && narrow.matches));   // a hidden pane loads at width 0: not "narrow"
 
   function setOpen(open) {
+    const t = $('panel-toggle');
     panel.classList.toggle('collapsed', !open);
-    $('panel-toggle').setAttribute('aria-expanded', open);
-    $('panel-toggle').title = open ? 'Hide drafts' : 'Show drafts';
+    (open ? panel.querySelector('.panel-head') : $('top-left')).prepend(t);   // collapsed: the toggle lives in the top bar
+    t.setAttribute('aria-expanded', open);
+    t.title = open ? 'Hide drafts' : 'Show drafts';
     dispatchEvent(new Event('resize'));                     // the stage changed size: let the diagram refit
   }
   $('panel-toggle').onclick = () => {
     const open = panel.classList.contains('collapsed');
     setOpen(open);
+    $('panel-toggle').focus();                              // moving the button dropped its focus
     try { localStorage.setItem('mh-panel', open ? 'open' : 'closed'); } catch {}
   };
   // Typing in the panel is text, not the viewer's shortcut keys (Backspace would delete notes).
@@ -117,16 +121,53 @@ export function mountPanel({ openId, svgFor, status }) {
     a.append(meta);
     const acts = document.createElement('span');
     acts.className = 'acts';
-    acts.append(
-      button('pin', d.pinned ? 'Unpin' : 'Pin', () => patch(d, { pinned: !d.pinned })),
-      button('rename', 'Rename', () => { renaming = d.id; draw(); const r = list.querySelector('.rename'); r.focus(); r.select(); }),
-      button('export', 'Export SVG', () => exportSvg(d)),
-      button('archive', d.archived ? 'Unarchive' : 'Archive', () => patch(d, { archived: !d.archived })),
-      button('delete', 'Delete…', () => askDelete(d)),
-    );
+    const more = button('more', 'More actions', () => openMenu(d, more));
+    more.setAttribute('aria-haspopup', 'menu');
+    acts.append(more);
+    if (menuFor === d.id) li.classList.add('menu-open');
     li.append(a, acts);
     return li;
   }
+
+  // Row actions menu, opened by a row's More button. A popover: outside click and Esc close it.
+  const rowMenu = $('row-menu');
+  function openMenu(d, anchor) {
+    const item = (name, label, run) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.role = 'menuitem'; b.innerHTML = `<span>${icon(name)}${label}</span>`;
+      b.onclick = () => { rowMenu.hidePopover(); run(); };
+      return b;
+    };
+    rowMenu.replaceChildren(
+      item('pin', d.pinned ? 'Unpin' : 'Pin', () => patch(d, { pinned: !d.pinned })),
+      item('rename', 'Rename', () => { renaming = d.id; draw(); const r = list.querySelector('.rename'); r.focus(); r.select(); }),
+      item('export', 'Export SVG', () => exportSvg(d)),
+      item('archive', d.archived ? 'Unarchive' : 'Archive', () => patch(d, { archived: !d.archived })),
+      item('delete', 'Delete…', () => askDelete(d)),
+    );
+    menuFor = d.id;
+    anchor.closest('li').classList.add('menu-open');
+    rowMenu.showPopover();
+    const r = anchor.getBoundingClientRect(), h = rowMenu.offsetHeight;
+    rowMenu.style.left = Math.max(4, Math.min(r.left, innerWidth - rowMenu.offsetWidth - 4)) + 'px';
+    rowMenu.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(4, r.top - 4 - h) : r.bottom + 4) + 'px';
+    rowMenu.querySelector('button').focus();
+  }
+  rowMenu.addEventListener('toggle', e => {
+    if (e.newState !== 'closed') return;
+    const id = menuFor;
+    menuFor = null;
+    list.querySelector('.menu-open')?.classList.remove('menu-open');
+    if (document.activeElement === document.body)            // Esc or outside click: back to the row's More button
+      list.querySelector(`a[data-id="${id}"]`)?.closest('li').querySelector('.act')?.focus();
+  });
+  rowMenu.addEventListener('keydown', e => {
+    e.stopPropagation();                                    // not the viewer's shortcut keys
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const bs = [...rowMenu.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+    bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus();
+  });
 
   function draw() {
     const groups = groupDrafts(drafts, { query: $('drafts-search').value, archived: $('drafts-archived').checked });
