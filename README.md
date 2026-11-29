@@ -21,3 +21,10 @@ Every commit on `release` is a new version.
 
 - By hand: `/plugin marketplace update mermaid-helper`, then update the plugin from the **Installed** tab of `/plugin`.
 - Automatically: run `/plugin`, open the **Marketplaces** tab, select `mermaid-helper` and turn auto-update on. It is off by default for third-party marketplaces.
+
+## Documentation
+
+- [Setup](wiki/Setup.md): prerequisites, install, update, trying `development`
+- [Troubleshooting](wiki/Troubleshooting.md)
+- [Adding a diagram type](wiki/Adding-a-diagram-type.md)
+- [Design](wiki/Design.md) and [API](wiki/API.md)
