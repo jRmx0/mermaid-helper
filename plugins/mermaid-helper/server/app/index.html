@@ -98,7 +98,7 @@
   }
   /* Same height and bottom line as the top bar, so toggles and the divider line up across all three. */
   .panel-head { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; box-sizing: border-box; border-bottom: 1px solid var(--line); }
-  .panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .04em; }
+  .panel-head h2 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .04em; }
   #left-panel button:not(.toggle) { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
   #left-panel button:hover { background: var(--hover); }
   #left-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -147,9 +147,13 @@
   #right-panel button:hover:not(:disabled) { background: var(--hover); }
   #right-panel button:disabled { opacity: .35; cursor: default; }
   #right-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .src-act { padding: 5px 8px; border: 1px solid var(--line) !important; }
+  .src-act { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  .src-act .icon { width: 16px; height: 16px; }
+  #source-copy .ok, #source-copy.done .copy { display: none; }
+  #source-copy.done .ok { display: block; }
   #source-diff[aria-pressed="true"] { background: var(--active); color: var(--accent); }
-  #source-copy.done { color: #86efac; border-color: #166534 !important; }
+  #source-copy.done { color: #86efac; }
+  #source-copy.fail { color: #fca5a5; }
   #source-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   #source-note { margin: 6px 8px; font-size: 12px; color: #fcd34d; }
   #source-code { flex: 1; overflow: auto; margin: 0; padding: 4px 0 12px; background: var(--bg);
@@ -225,8 +229,8 @@
     <div class="panel-head">
       <button id="source-toggle" class="toggle" type="button" hidden aria-controls="source-body" aria-label="Source panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/></svg></button>
       <h2>Source</h2>
-      <button id="source-diff" class="src-act" type="button" aria-pressed="false" title="Show changes against the previous revision">Diff</button>
-      <button id="source-copy" class="src-act" type="button" title="Copy this revision's full source">Copy</button>
+      <button id="source-diff" class="src-act" type="button" aria-pressed="false" title="Show changes against the previous revision" aria-label="Diff"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M16 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M11 6h5a2 2 0 0 1 2 2v8"/><path d="M14 9l-3 -3l3 -3"/><path d="M13 18h-5a2 2 0 0 1 -2 -2v-8"/><path d="M10 15l3 3l-3 3"/></svg></button>
+      <button id="source-copy" class="src-act" type="button" title="Copy this revision's full source" aria-label="Copy"><svg class="icon copy" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/></svg><svg class="icon ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg></button>
     </div>
     <div id="source-body">
       <p id="source-note" hidden></p>

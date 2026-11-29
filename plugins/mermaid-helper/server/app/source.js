@@ -128,10 +128,11 @@ export function mountSource({ draftId }) {
       ok = document.execCommand('copy');
       t.remove(); b.focus();
     }
-    b.textContent = ok ? 'Copied' : 'Copy failed';
+    b.ariaLabel = b.title = ok ? 'Copied' : 'Copy failed';
+    b.classList.toggle('fail', !ok);
     b.classList.toggle('done', ok);
     clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1500);
+    copyTimer = setTimeout(() => { b.ariaLabel = 'Copy'; b.title = "Copy this revision's full source"; b.classList.remove('done', 'fail'); }, 1500);
   };
 
   let loading = null;                                       // Shiki loads on the first show, not on the / page
