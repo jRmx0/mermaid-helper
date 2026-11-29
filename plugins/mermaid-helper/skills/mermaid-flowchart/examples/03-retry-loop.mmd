@@ -1,0 +1,23 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+flowchart TD
+  req[/Request/]
+  pay[Call payment API]
+  ok{Success?}
+  tries{Retries left?}
+  wait@{ shape: delay, label: "Wait 2s" }
+  paid([Paid])
+  failed([Payment failed])
+
+  req --> pay --> ok
+  ok -- yes --> paid
+  ok -- no --> tries
+  tries -- yes --> wait --> pay
+  tries -- no --> failed
+
+  classDef bad stroke:#e5484d,stroke-width:2px
+  class failed bad
