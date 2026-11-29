@@ -3,6 +3,7 @@
 import { errorResult } from './lines.js';
 import { COLORS, TEXT_SIZE, shownOn, toApi, fromApi, diffIds, merge } from './notes.js';
 import { addRev, revText } from './revisions.js';
+import { mountPanel } from './drafts.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const ELK = 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@1.0.2/dist/mermaid-layout-elk.esm.min.mjs';
@@ -49,7 +50,7 @@ function setSource(s, r) {
 async function render(focus) {
   const code = src + '\n' + [...collapsed].map(id => `  ${id}@{ view: "collapsed" }`).join('\n');
   let svg;
-  try { ({ svg } = await mermaidRender(code)); }
+  try { ({ svg } = await mermaidRender(code)); lastSvg = svg; }
   catch (e) {                                                   // keep the last good diagram on screen under the error
     const { message, line } = errorResult(src, e);
     showError(`Render failed${line ? ` at line ${line}` : ''} (rev ${rev}):\n${message}`);
@@ -72,6 +73,21 @@ async function render(focus) {
     pz.panBy({ x: focus.x - (r.left + r.width / 2), y: focus.y - (r.top + r.height / 2) });
   } else pz.pan(keep.pan);                                      // same scale and pan: diagram units land where they were
 }
+
+// ---------- Drafts panel ----------
+// Export SVG: the open draft exports what is on screen (its revision and collapsed containers, without notes);
+// any other draft renders its latest revision off-screen through the same queue.
+let lastSvg = null;
+const panel = mountPanel({
+  openId: draftId,
+  status: showStatus,
+  async svgFor(d) {
+    if (d.id === draftId && lastSvg && !gone) return lastSvg;
+    const res = await fetch(`/api/drafts/${d.id}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await mermaidRender((await res.json()).source)).svg;
+  },
+});
 
 // ---------- Revisions ----------
 // rev is the revision on screen, latest the newest one. Older revisions are read-only (ro): no note edits, no selection.
@@ -135,6 +151,7 @@ function connect() {
     const again = api !== null;
     api = h.api;
     showStatus('');
+    panel.load();                                                 // first load, or catch up after a reconnect
     if (again && draftId && !gone) {                              // revisions may have been saved while disconnected
       const d = await loadDraft().catch(() => null);
       if (d) {
@@ -157,8 +174,10 @@ function connect() {
     if (r.id === draftId && !gone && rev) onRevision(r);
   });
   es.addEventListener('drafts', e => {
+    const all = JSON.parse(e.data).drafts;
+    panel.update(all);
     if (!draftId || gone || !rev) return;
-    const d = JSON.parse(e.data).drafts.find(x => x.id === draftId);
+    const d = all.find(x => x.id === draftId);
     if (d) document.title = d.title;
     else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = true; pz = null; }
   });
