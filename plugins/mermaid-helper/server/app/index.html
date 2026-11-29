@@ -11,6 +11,9 @@
   :root { --bg: #1e1d2a; --fg: #e8e7f0; --line: #34324a; --menu: #2a2939; --hover: #383650; --active: #3b3a5c; --accent: #818cf8; color-scheme: dark; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--fg); font: 14px Inter, system-ui, sans-serif; }
+  /* Only text fields and the source can be selected; the rest is UI. */
+  body { user-select: none; -webkit-user-select: none; }
+  input, textarea, #source-code .code { user-select: text; -webkit-user-select: text; }
   [hidden] { display: none !important; }
   #layout { display: flex; height: 100%; }
   #center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
