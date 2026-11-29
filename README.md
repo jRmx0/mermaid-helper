@@ -24,6 +24,9 @@ Every commit on `release` is a new version.
 
 ## Documentation
 
+- [Setup](wiki/Setup.md): prerequisites, install, update, trying `development`.
+- [Troubleshooting](wiki/Troubleshooting.md): port, daemon, tools, CDN, reset.
+- [Adding a diagram type](wiki/Adding-a-diagram-type.md): the `skills/mermaid-<type>/` convention.
 - [Workflow](wiki/Workflow.md): the drafting loop, for you and for the agent.
 - [Architecture](wiki/Architecture.md): daemon, MCP adapter, viewer, storage, security.
 - [Design](wiki/Design.md): intent, goals and decisions.
