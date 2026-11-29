@@ -176,4 +176,4 @@ From [issue 1](https://github.com/jRmx0/mermaid-helper/issues/1), on Windows 11,
 
 - Exact API routes and JSON shapes: written down in [API contract](API.md).
 - Viewer styling and layout details within the three areas.
-- Daemon log location.
+- Daemon log location: decided as `<root>/daemon.log` (stdout and stderr, appended; rotated once to `daemon.log.1` past 1 MB at each spawn). The spawn-or-reuse logic is `ensureDaemon()` in `plugins/mermaid-helper/server/ensure.ts`.
