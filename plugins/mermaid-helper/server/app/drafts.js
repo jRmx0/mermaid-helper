@@ -1,0 +1,191 @@
+// Drafts side panel (left): every draft grouped by project, with Pin, Archive, Delete, Rename and Export SVG.
+// The pure helpers at the top are shared with the tests; mountPanel() is the only part that touches the DOM.
+
+// Last path segment, for "C:\\Repos\\app" or "/home/me/app".
+export const folderName = path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+// Pinned first, then most recently changed (the daemon's order, kept here too after a client-side filter).
+export const byPinThenChanged = (a, b) => (b.pinned - a.pinned) || b.changed.localeCompare(a.changed);
+
+// [{ project, drafts }] for the rows to show: archived only when asked, title containing `query` (any case).
+// Groups are ordered by their most recently changed draft.
+export function groupDrafts(drafts, { query = '', archived = false } = {}) {
+  const q = query.trim().toLowerCase(), groups = new Map();
+  drafts.filter(d => (archived || !d.archived) && d.title.toLowerCase().includes(q)).forEach(d => {
+    if (!groups.has(d.project)) groups.set(d.project, []);
+    groups.get(d.project).push(d);
+  });
+  const newest = list => list.reduce((m, d) => d.changed > m ? d.changed : m, '');
+  return [...groups].map(([project, list]) => ({ project, drafts: list.sort(byPinThenChanged) }))
+    .sort((a, b) => newest(b.drafts).localeCompare(newest(a.drafts)));
+}
+
+// "just now", "5 min", "3 h", "2 d", then the local date.
+export function ago(iso, now = Date.now(), locale) {
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d`;
+  return new Date(iso).toLocaleDateString(locale, { dateStyle: 'medium' });
+}
+
+// File name for an exported SVG: the title without characters Windows or macOS refuse.
+export const svgName = title => (title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || 'diagram') + '.svg';
+
+// ---------- DOM ----------
+const ICONS = {
+  pin: '<path d="M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5 -1.5l1.5 -4l4 -4"/><path d="M9 15l-4.5 4.5"/><path d="M14.5 4l5.5 5.5"/>',
+  rename: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>',
+  export: '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>',
+  archive: '<path d="M3 4m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-10"/><path d="M10 12l4 0"/>',
+  delete: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/>',
+};
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+// openId: the draft shown in this tab (null on /). svgFor(draft) resolves to the SVG text to export.
+// status(text) shows a message in the viewer's status chip.
+export function mountPanel({ openId, svgFor, status }) {
+  const $ = id => document.getElementById(id), panel = $('left-panel'), list = $('drafts-list');
+  let drafts = [], renaming = null, pendingDelete = null;
+  const narrow = matchMedia('(max-width: 700px)');
+  let stored = null;
+  try { stored = localStorage.getItem('mh-panel'); } catch {}
+  setOpen(stored ? stored === 'open' : !(innerWidth && narrow.matches));   // a hidden pane loads at width 0: not "narrow"
+
+  function setOpen(open) {
+    panel.classList.toggle('collapsed', !open);
+    $('panel-toggle').setAttribute('aria-expanded', open);
+    $('panel-toggle').title = open ? 'Hide drafts' : 'Show drafts';
+    dispatchEvent(new Event('resize'));                     // the stage changed size: let the diagram refit
+  }
+  $('panel-toggle').onclick = () => {
+    const open = panel.classList.contains('collapsed');
+    setOpen(open);
+    try { localStorage.setItem('mh-panel', open ? 'open' : 'closed'); } catch {}
+  };
+  // Typing in the panel is text, not the viewer's shortcut keys (Backspace would delete notes).
+  panel.addEventListener('keydown', e => { if (e.target.matches('input')) e.stopPropagation(); });
+  $('drafts-search').oninput = draw;
+  $('drafts-archived').onchange = draw;
+  setInterval(draw, 60_000);                                // keep the relative times fresh
+
+  const patch = (d, body) => fetch(`/api/drafts/${d.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(async res => { if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `HTTP ${res.status}`); })
+    .catch(e => status(`Cannot change "${d.title}": ${e.message}`));
+
+  function button(name, label, onclick) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'act'; b.title = b.ariaLabel = label; b.innerHTML = icon(name); b.onclick = onclick;
+    return b;
+  }
+
+  function row(d) {
+    const li = document.createElement('li');
+    li.className = 'draft' + (d.archived ? ' archived' : '') + (d.pinned ? ' pinned' : '');
+    if (renaming === d.id) {
+      const input = document.createElement('input');
+      input.className = 'rename'; input.value = d.title; input.ariaLabel = 'New title';
+      let done = false;
+      const finish = save => {
+        if (done) return;
+        done = true; renaming = null;
+        const title = input.value.trim();
+        if (save && title && title !== d.title) patch(d, { title });
+        draw();
+        list.querySelector(`a[data-id="${d.id}"]`)?.focus();
+      };
+      input.onkeydown = e => {
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      };
+      input.onblur = () => finish(true);
+      li.append(input);
+      return li;
+    }
+    const a = document.createElement('a');
+    a.href = `/view/${d.id}`; a.dataset.id = d.id;          // a real link: Ctrl/Cmd+click and middle click open a new tab
+    if (d.id === openId) a.setAttribute('aria-current', 'page');
+    const title = document.createElement('span');
+    title.className = 'title'; title.textContent = d.title;
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = ago(d.changed);
+    meta.title = new Date(d.changed).toLocaleString();
+    a.append(...(d.pinned ? [Object.assign(document.createElement('span'), { className: 'pin-mark', innerHTML: icon('pin'), title: 'Pinned' })] : []), title);
+    if (d.notes) a.append(Object.assign(document.createElement('span'), { className: 'badge', textContent: d.notes, title: `${d.notes} note${d.notes > 1 ? 's' : ''}` }));
+    a.append(meta);
+    const acts = document.createElement('span');
+    acts.className = 'acts';
+    acts.append(
+      button('pin', d.pinned ? 'Unpin' : 'Pin', () => patch(d, { pinned: !d.pinned })),
+      button('rename', 'Rename', () => { renaming = d.id; draw(); const r = list.querySelector('.rename'); r.focus(); r.select(); }),
+      button('export', 'Export SVG', () => exportSvg(d)),
+      button('archive', d.archived ? 'Unarchive' : 'Archive', () => patch(d, { archived: !d.archived })),
+      button('delete', 'Delete…', () => askDelete(d)),
+    );
+    li.append(a, acts);
+    return li;
+  }
+
+  function draw() {
+    const groups = groupDrafts(drafts, { query: $('drafts-search').value, archived: $('drafts-archived').checked });
+    const focused = document.activeElement?.closest?.('#drafts-list li') && document.activeElement;
+    const keep = focused && [focused.closest('li').querySelector('a')?.dataset.id, focused.ariaLabel];
+    list.replaceChildren(...groups.map(({ project, drafts: ds }) => {
+      const g = document.createElement('li');
+      g.className = 'group';
+      const h = document.createElement('div');
+      h.className = 'project'; h.textContent = folderName(project); h.title = project;
+      const ul = document.createElement('ul');
+      ul.append(...ds.map(row));
+      g.append(h, ul);
+      return g;
+    }));
+    $('drafts-empty').hidden = groups.length > 0;
+    $('drafts-empty').textContent = drafts.length ? 'No drafts match.' : 'No drafts yet.';
+    if (keep) {                                             // a live redraw keeps keyboard focus on the same control
+      const a = list.querySelector(`a[data-id="${keep[0]}"]`);
+      (a?.closest('li').querySelector(`button[aria-label="${keep[1]}"]`) ?? a)?.focus();
+    }
+  }
+
+  async function exportSvg(d) {
+    try {
+      const svg = await svgFor(d);
+      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+      Object.assign(document.createElement('a'), { href: url, download: svgName(d.title) }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { status(`Cannot export "${d.title}": ${e?.message || e}`); }
+  }
+
+  const dialog = $('delete-dialog');
+  function askDelete(d) {
+    pendingDelete = d;
+    $('delete-name').textContent = d.title;
+    dialog.showModal();                                     // Esc closes it (cancel); focus starts on Cancel
+    $('delete-cancel').focus();
+  }
+  $('delete-cancel').onclick = () => dialog.close();
+  dialog.onclose = () => { pendingDelete = null; };
+  $('delete-confirm').onclick = async () => {
+    const d = pendingDelete;
+    dialog.close();
+    const res = await fetch(`/api/drafts/${d.id}`, { method: 'DELETE' }).catch(e => ({ ok: false, statusText: e.message }));
+    if (!res.ok) status(`Cannot delete "${d.title}": ${res.status ?? ''} ${res.statusText}`);
+  };
+
+  return {
+    // A full list from the daemon (drafts event or load).
+    update(next) {
+      drafts = next;
+      if (renaming && drafts.some(d => d.id === renaming)) return;   // keep the rename box; finishing it redraws
+      renaming = null;
+      draw();
+    },
+    async load() {
+      const res = await fetch('/api/drafts?all=1', { cache: 'no-store' }).catch(() => null);
+      if (res?.ok) this.update((await res.json()).drafts);
+    },
+  };
+}

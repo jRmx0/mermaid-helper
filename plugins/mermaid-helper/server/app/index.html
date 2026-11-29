@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mermaid-helper</title>
 <style>
-  /* Layout: [left panel] [stage] [right panel]. The panels (drafts, source) arrive with issues 16 and 17.
+  /* Layout: [left panel] [stage] [right panel]. The drafts panel is drafts.js; the source panel arrives with issue 17.
      The diagram fills the stage; a right-click menu holds view actions; a bottom toolbar holds annotation tools. */
   :root { --bg: #1e1d2a; --fg: #e8e7f0; --line: #34324a; --menu: #2a2939; --hover: #383650; --active: #3b3a5c; --accent: #818cf8; color-scheme: dark; }
   html, body { height: 100%; margin: 0; }
@@ -65,13 +65,71 @@
   #error { position: absolute; z-index: 3; top: 52px; left: 16px; right: 16px; margin: 0; padding: 8px 12px; border-radius: 8px;
            background: rgba(30, 29, 42, .92); border: 1px solid #7f1d1d; color: #fca5a5; white-space: pre-wrap; font-family: ui-monospace, monospace; }
   #message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; opacity: .7; font-size: 16px; }
+  /* Drafts panel (left). Collapsed: a narrow strip with the toggle. Narrow window: the open panel overlays the stage. */
+  #left-panel { position: relative; z-index: 8; flex: 0 0 280px; display: flex; flex-direction: column; min-height: 0;
+                background: var(--menu); border-right: 1px solid var(--line); }
+  #left-panel.collapsed { flex-basis: 44px; }
+  #left-panel.collapsed #drafts-body, #left-panel.collapsed h2 { display: none; }
+  @media (max-width: 700px) {
+    #left-panel:not(.collapsed) { position: absolute; top: 0; bottom: 0; left: 0; width: min(280px, 100vw); box-shadow: 6px 0 20px rgba(0,0,0,.4); }
+    #layout { padding-left: 44px; box-sizing: border-box; }   /* the strip's place, kept while the panel overlays */
+    #left-panel.collapsed { position: absolute; top: 0; bottom: 0; left: 0; width: 44px; }
+  }
+  .panel-head { display: flex; align-items: center; gap: 6px; padding: 8px; }
+  .panel-head h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+  #left-panel button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
+  #panel-toggle { width: 28px; height: 28px; }
+  #left-panel button:hover { background: var(--hover); }
+  #left-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #drafts-body { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; padding: 0 8px 8px; }
+  #drafts-search, .rename { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+  .show-archived { font-size: 12px; opacity: .75; display: flex; gap: 6px; align-items: center; }
+  #drafts-list, #drafts-list ul { list-style: none; margin: 0; padding: 0; }
+  #drafts-list { overflow-y: auto; flex: 1; }
+  #drafts-list .project { padding: 10px 6px 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .55;
+                          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .draft { position: relative; display: flex; align-items: center; border-radius: 6px; }
+  .draft:hover, .draft:focus-within { background: var(--hover); }
+  .draft a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px; color: inherit; text-decoration: none; border-radius: 6px; }
+  .draft a[aria-current] { background: var(--active); }
+  .draft a[aria-current] .title { color: var(--accent); }
+  .draft.archived a { opacity: .55; }
+  .draft .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .draft .meta { font-size: 11px; opacity: .55; white-space: nowrap; }
+  .draft .badge { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--line); }
+  .draft .pin-mark .icon { width: 13px; height: 13px; opacity: .7; }
+  .draft .rename { flex: 1; margin: 2px 0; }
+  /* Row actions appear on hover or keyboard focus, over the time and badge. */
+  .acts { display: none; position: absolute; right: 2px; background: var(--hover); border-radius: 6px; }
+  .draft:hover .acts, .draft:focus-within .acts { display: flex; }
+  .acts .act { width: 26px; height: 26px; }
+  .acts .icon { width: 15px; height: 15px; }
+  #drafts-empty { opacity: .6; font-size: 13px; padding: 6px; margin: 0; }
+  #delete-dialog { background: var(--menu); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; max-width: min(420px, calc(100vw - 32px)); }
+  #delete-dialog::backdrop { background: rgba(0,0,0,.5); }
+  #delete-dialog h2 { margin: 0 0 8px; font-size: 16px; }
+  #delete-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+  #delete-dialog button { font: inherit; color: var(--fg); background: var(--hover); border: 1px solid var(--line); border-radius: 7px; padding: 6px 14px; cursor: pointer; }
+  #delete-dialog button.danger { background: #7f1d1d; border-color: #b91c1c; }
+  #delete-dialog button:focus-visible { outline: 2px solid var(--accent); }
   #status { position: absolute; z-index: 3; right: 16px; bottom: 16px; margin: 0; padding: 4px 10px; border-radius: 6px;
             background: var(--menu); border: 1px solid var(--line); font-size: 12px; opacity: .85; }
 </style>
 </head>
 <body>
 <div id="layout">
-  <aside id="left-panel" hidden></aside>
+  <aside id="left-panel" aria-label="Drafts">
+    <div class="panel-head">
+      <button id="panel-toggle" type="button" aria-controls="drafts-body" aria-label="Drafts panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4v16"/></svg></button>
+      <h2>Drafts</h2>
+    </div>
+    <div id="drafts-body">
+      <input id="drafts-search" type="search" placeholder="Search titles" aria-label="Search drafts by title">
+      <label class="show-archived"><input id="drafts-archived" type="checkbox"> Show archived</label>
+      <ul id="drafts-list"></ul>
+      <p id="drafts-empty" hidden></p>
+    </div>
+  </aside>
   <main id="stage">
     <div id="diagram"></div>
     <p id="message" hidden></p>
@@ -116,6 +174,11 @@
   <button class="containers" id="expand-all" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4l4 0l0 4"/><path d="M14 10l6 -6"/><path d="M8 20l-4 0l0 -4"/><path d="M4 20l6 -6"/><path d="M16 20l4 0l0 -4"/><path d="M14 14l6 6"/><path d="M8 4l-4 0l0 4"/><path d="M4 4l6 6"/></svg>Expand all</span><kbd>4</kbd></button>
 </div>
 <textarea id="text-input" hidden spellcheck="false" rows="1"></textarea>
+<dialog id="delete-dialog" aria-labelledby="delete-heading">
+  <h2 id="delete-heading">Delete draft?</h2>
+  <p>"<strong id="delete-name"></strong>" will be deleted with all its revisions and notes. This cannot be undone.</p>
+  <div class="buttons"><button id="delete-cancel" type="button">Cancel</button><button id="delete-confirm" type="button" class="danger">Delete</button></div>
+</dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
