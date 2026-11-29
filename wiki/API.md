@@ -7,7 +7,8 @@ API version: **`api: 1`**. Any incompatible change to this page bumps it; the ad
 ## Conventions
 
 - Daemon address: `http://127.0.0.1:4178`. Links handed to the user use `127.0.0.1`, not `localhost`, because `localhost` may resolve to `::1`, where the daemon does not listen *(builder's call)*.
-- Bodies are JSON (`Content-Type: application/json; charset=utf-8`), UTF-8, one object per request and response.
+- Bodies are JSON (`Content-Type: application/json; charset=utf-8`), UTF-8, one object per request and response. Request bodies with a field the route does not list fail with `400 bad_request`, on every route, not only notes *(builder's call)*.
+- For tests only, `MERMAID_HELPER_ROOT` and `MERMAID_HELPER_PORT` override the data root and port. Every `4178` on this page (Host and Origin checks, links) then means that port.
 - Times are ISO 8601 UTC with milliseconds, as `Date.prototype.toISOString()` writes them: `"2026-11-29T18:19:02.123Z"`.
 - Revision numbers are integers from 1. In paths they are written without leading zeros.
 - Diagram source is stored and returned with `\n` line endings; `\r\n` is converted on save so line numbers match in every tab *(builder's call)*.
@@ -257,7 +258,7 @@ Page routes (`/`, `/view/<id>`) answer errors as plain text.
 | `GET` | `/api/events` | | viewer |
 | `GET` | `/` | | user |
 | `GET` | `/view/<id>` | | user |
-| `GET` | `/app/<file>` | | viewer (scripts, styles) *(builder's call)* |
+| `GET` | `/app/<file>` | | viewer (scripts, styles) *(builder's call)*; `<file>` is one name matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, no subfolders |
 
 ### `GET /api/health`
 
@@ -375,6 +376,8 @@ Posted by a tab after a `render` event. Request:
 { state: "ok" } | { state: "error", message: string, line: number | null }
 ```
 
+`404 not_found` when the draft or revision does not exist. `line`, when not `null`, is a positive integer.
+
 `200`:
 
 ```ts
@@ -402,7 +405,7 @@ Request:
 { seq: number, notes: Note[] }   // seq: the one the tab last saw; notes: the full list, deleted ones included
 ```
 
-`200 { seq: number }` (the new one); updates `changed`, broadcasts `notes` and `drafts`. On an old `seq`: `409` with `{ error: { code: "conflict", ... }, seq, notes }`.
+`200 { seq: number }` (the new one); updates `changed`, broadcasts `notes` and `drafts`. A note whose `rev` or `deleted` is after the latest revision fails with `400 bad_request`. On an old `seq`: `409` with `{ error: { code: "conflict", ... }, seq, notes }`.
 
 ### Pages
 
