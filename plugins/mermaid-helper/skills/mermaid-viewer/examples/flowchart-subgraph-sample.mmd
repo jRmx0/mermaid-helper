@@ -1,0 +1,16 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+flowchart LR
+  start([Start]) --> a1
+  subgraph build["Build stage"]
+    a1[Compile] --> a2[Unit tests]
+  end
+  subgraph ship [Ship]
+    b1{Approved?} -->|yes| b2[Deploy]
+  end
+  a2 --> b1
+  b1 -->|no| a1

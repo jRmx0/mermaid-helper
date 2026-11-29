@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [development, release]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      # Bun 1.4 exits 1 when it finds no test files; allow that until tests exist.
+      - run: bun test --pass-with-no-tests
+      - run: npm install -g @anthropic-ai/claude-code@2.1.329
+      # Validation is offline and needs no auth.
+      - run: claude plugin validate .
+      - run: claude plugin validate plugins/mermaid-helper
+
+  release-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: PRs into release must come from development
+        if: github.event_name == 'pull_request' && github.base_ref == 'release' && github.head_ref != 'development'
+        run: |
+          echo "::error::PRs into release must come from development, not '${{ github.head_ref }}'."
+          exit 1
