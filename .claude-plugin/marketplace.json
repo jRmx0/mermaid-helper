@@ -1,0 +1,15 @@
+{
+  "name": "mermaid-helper",
+  "description": "Draft Mermaid diagrams with an agent and review them live in a browser viewer.",
+  "owner": {
+    "name": "jRmx0",
+    "url": "https://github.com/jRmx0"
+  },
+  "plugins": [
+    {
+      "name": "mermaid-helper",
+      "source": "./plugins/mermaid-helper",
+      "description": "Draft Mermaid diagrams with an agent and review them live in a browser viewer."
+    }
+  ]
+}

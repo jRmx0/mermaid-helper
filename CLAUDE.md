@@ -15,5 +15,6 @@
 
 - Both `release` and `development` are protected: PR required, no force push, no deletion.
 - Open PRs against `development` (pass `--base development`; the default branch is `release`). PR body: `Closes #<issue>`.
+- A workflow closes the issues a PR names with `Closes|Fixes|Resolves #N` when it merges into `development` (GitHub itself only does so on `release`).
 - Merge: issue branches into `development` with squash; `development` into `release` with a merge commit, then tag.
 - Agents may squash-merge a reviewed PR into `development`. Merging into `release` needs the user's explicit OK.

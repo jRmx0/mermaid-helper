@@ -62,7 +62,7 @@ flowchart LR
   daemon --- store
 ```
 
-### Viewer daemon (`server.ts`)
+### Viewer daemon (`daemon.ts`)
 
 - Bun + TypeScript, no npm dependencies. Binds `127.0.0.1:4178` only.
 - Serves the viewer app, the drafts API and an SSE stream. Every write goes through the daemon, which pushes SSE events directly; there is no file watching.
@@ -164,7 +164,7 @@ From [issue 1](https://github.com/jRmx0/mermaid-helper/issues/1), on Windows 11,
 | `cmd /c start "" /b bun …` | survives | survives |
 | **Launcher**: detached Bun process that spawns the daemon detached, then exits | survives | survives |
 
-- **Use the launcher.** The adapter spawns a launcher (detached, `stdio: "ignore"`, `windowsHide: true`, `unref`). The launcher spawns the daemon the same way and exits at once. The daemon's parent is then gone, so no tree kill reaches it. It is pure Bun, with no `cmd` quoting. The launcher can be the adapter's own entry with a flag instead of a separate file.
+- **Use the launcher.** The adapter spawns a launcher (detached, `stdio: "ignore"`, `windowsHide: true`, `unref`). The launcher spawns the daemon the same way and exits at once. The daemon's parent is then gone, so no tree kill reaches it. It is pure Bun, with no `cmd` quoting. Built as `ensure.ts --launch`: the same file that holds `ensureDaemon()` is the launcher.
 - **Job object:** processes started by the Claude desktop app run inside a Windows job without `KILL_ON_JOB_CLOSE`, so orphans are not killed when the job's handles close. Verified: a launcher-spawned daemon kept running (same pid) after quitting and reopening the desktop app.
 - **Exclusive bind:** a second Bun server on a taken port fails with `EADDRINUSE`; Bun does not share the port on Windows.
 - **`bun` on PATH:** the Claude Code process and its MCP servers see `~/.bun/bin` on `PATH` (desktop app and CLI).
@@ -174,6 +174,6 @@ From [issue 1](https://github.com/jRmx0/mermaid-helper/issues/1), on Windows 11,
 
 ## Left to the builder
 
-- Exact API routes and JSON shapes, written down in the daemon issue before the viewer work starts.
+- Exact API routes and JSON shapes: written down in [API contract](API.md).
 - Viewer styling and layout details within the three areas.
-- Daemon log location.
+- Daemon log location: decided as `<root>/daemon.log` (stdout and stderr, appended; rotated once to `daemon.log.1` past 1 MB at each spawn). The spawn-or-reuse logic is `ensureDaemon()` in `plugins/mermaid-helper/server/ensure.ts`.

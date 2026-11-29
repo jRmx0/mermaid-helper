@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mermaid-helper</title>
+<style>
+  /* Layout: [left panel] [stage] [right panel]. The drafts panel is drafts.js, the source panel source.js.
+     The diagram fills the stage; a right-click menu holds view actions; a bottom toolbar holds annotation tools. */
+  :root { --bg: #1e1d2a; --fg: #e8e7f0; --line: #34324a; --menu: #2a2939; --hover: #383650; --active: #3b3a5c; --accent: #818cf8; color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 14px Inter, system-ui, sans-serif; }
+  [hidden] { display: none !important; }
+  #layout { display: flex; height: 100%; }
+  #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  #diagram { position: absolute; inset: 0; cursor: default; }
+  #diagram.panning, #diagram.panning * { cursor: grabbing !important; }
+  #marquee { position: fixed; z-index: 4; pointer-events: none; border: 1px dashed var(--accent); background: rgba(129, 140, 248, .12); }
+  #diagram.drawing, #diagram.drawing:active { cursor: crosshair; }
+  #diagram.texting, #diagram.texting:active { cursor: text; }
+  #diagram svg { width: 100%; height: 100%; max-width: none !important; display: block; }
+  #diagram [data-toggle] { cursor: pointer; }
+  #diagram .cluster-label[data-toggle]:hover { text-decoration: underline; }
+  #diagram.drawing [data-toggle], #diagram.texting [data-toggle] { cursor: inherit; }
+  .ann { cursor: move; }
+  #diagram.drawing .ann, #diagram.texting .ann { pointer-events: none; }
+  .handle { cursor: grab; }
+  .ann-selected { filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 1px var(--accent)); }
+  /* Render requests for any draft are drawn here, out of sight, so the visible diagram is never disturbed. */
+  #offscreen { position: fixed; left: -100000px; top: 0; width: 1600px; visibility: hidden; pointer-events: none; }
+
+  .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #menu { position: fixed; min-width: 140px; padding: 4px; background: var(--menu); border: 1px solid var(--line);
+          border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.4); display: flex; flex-direction: column; z-index: 10; }
+  #menu button { all: unset; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 6px 10px; border-radius: 5px; cursor: pointer; }
+  #menu button:hover { background: var(--hover); }
+  #menu .group { padding: 6px 10px 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .5; }
+  #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+  #menu span { display: flex; align-items: center; gap: 8px; }
+  #menu .icon { width: 16px; height: 16px; opacity: .85; }
+  #menu kbd { font: 12px ui-monospace, monospace; opacity: .6; }
+
+  #tools { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px;
+           padding: 4px; background: var(--menu); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.4); z-index: 5; }
+  #tools button { all: unset; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; cursor: pointer; color: var(--fg); }
+  #tools button:hover { background: var(--hover); }
+  #tools button.active { background: var(--active); color: var(--accent); }
+  #tools button:disabled { opacity: .35; cursor: default; background: none; }
+  #tools .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+  .swatch { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); }
+  #palette { position: absolute; bottom: calc(100% + 6px); display: flex; gap: 4px; padding: 6px; background: var(--menu);
+             border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  #palette button { width: 26px; height: 26px; }
+  /* No border or padding: the typed text starts exactly at the click point, like the committed SVG text.
+     The outline takes no layout space. Line box 1.25em, first line centered on the click (SVG uses dominant-baseline: central). */
+  #text-input { position: fixed; z-index: 6; background: transparent; border: 0; padding: 0; margin: 0;
+                outline: 1px dashed var(--accent); outline-offset: 3px; resize: none; overflow: hidden; white-space: pre;
+                font: 16px/20px Inter, system-ui, sans-serif; min-width: 80px; }
+  /* Revision selector, top left of the stage. */
+  #revbar { position: absolute; z-index: 5; top: 12px; left: 16px; display: flex; gap: 6px; align-items: center; }
+  #revbar select, #revbar button { font: inherit; font-size: 13px; color: var(--fg); background: var(--menu); border: 1px solid var(--line);
+                                   border-radius: 7px; padding: 5px 8px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  #revbar button:hover, #revbar select:hover { background: var(--hover); }
+  #revbar #newer { border-color: var(--accent); color: var(--accent); }
+  #error { position: absolute; z-index: 3; top: 52px; left: 16px; right: 16px; margin: 0; padding: 8px 12px; border-radius: 8px;
+           background: rgba(30, 29, 42, .92); border: 1px solid #7f1d1d; color: #fca5a5; white-space: pre-wrap; font-family: ui-monospace, monospace; }
+  #message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; opacity: .7; font-size: 16px; }
+  /* Drafts panel (left). Collapsed: a narrow strip with the toggle. Narrow window: the open panel overlays the stage. */
+  #left-panel { position: relative; z-index: 8; flex: 0 0 280px; display: flex; flex-direction: column; min-height: 0;
+                background: var(--menu); border-right: 1px solid var(--line); }
+  #left-panel.collapsed { flex-basis: 44px; }
+  #left-panel.collapsed #drafts-body, #left-panel.collapsed h2 { display: none; }
+  @media (max-width: 700px) {
+    #left-panel:not(.collapsed) { position: absolute; top: 0; bottom: 0; left: 0; width: min(280px, 100vw); box-shadow: 6px 0 20px rgba(0,0,0,.4); }
+    #layout { padding-left: 44px; box-sizing: border-box; }   /* the strip's place, kept while the panel overlays */
+    #left-panel.collapsed { position: absolute; top: 0; bottom: 0; left: 0; width: 44px; }
+  }
+  .panel-head { display: flex; align-items: center; gap: 6px; padding: 8px; }
+  .panel-head h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+  #left-panel button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
+  #panel-toggle { width: 28px; height: 28px; }
+  #left-panel button:hover { background: var(--hover); }
+  #left-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #drafts-body { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; padding: 0 8px 8px; }
+  #drafts-search, .rename { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+  .show-archived { font-size: 12px; opacity: .75; display: flex; gap: 6px; align-items: center; }
+  #drafts-list, #drafts-list ul { list-style: none; margin: 0; padding: 0; }
+  #drafts-list { overflow-y: auto; flex: 1; }
+  #drafts-list .project { padding: 10px 6px 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .55;
+                          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .draft { position: relative; display: flex; align-items: center; border-radius: 6px; }
+  .draft:hover, .draft:focus-within { background: var(--hover); }
+  .draft a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px; color: inherit; text-decoration: none; border-radius: 6px; }
+  .draft a[aria-current] { background: var(--active); }
+  .draft a[aria-current] .title { color: var(--accent); }
+  .draft.archived a { opacity: .55; }
+  .draft .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .draft .meta { font-size: 11px; opacity: .55; white-space: nowrap; }
+  .draft .badge { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--line); }
+  .draft .pin-mark .icon { width: 13px; height: 13px; opacity: .7; }
+  .draft .rename { flex: 1; margin: 2px 0; }
+  /* Row actions appear on hover or keyboard focus, over the time and badge. */
+  .acts { display: none; position: absolute; right: 2px; background: var(--hover); border-radius: 6px; }
+  .draft:hover .acts, .draft:focus-within .acts { display: flex; }
+  .acts .act { width: 26px; height: 26px; }
+  .acts .icon { width: 15px; height: 15px; }
+  #drafts-empty { opacity: .6; font-size: 13px; padding: 6px; margin: 0; }
+  #delete-dialog { background: var(--menu); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; max-width: min(420px, calc(100vw - 32px)); }
+  #delete-dialog::backdrop { background: rgba(0,0,0,.5); }
+  #delete-dialog h2 { margin: 0 0 8px; font-size: 16px; }
+  #delete-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+  #delete-dialog button { font: inherit; color: var(--fg); background: var(--hover); border: 1px solid var(--line); border-radius: 7px; padding: 6px 14px; cursor: pointer; }
+  #delete-dialog button.danger { background: #7f1d1d; border-color: #b91c1c; }
+  #delete-dialog button:focus-visible { outline: 2px solid var(--accent); }
+  /* Source panel (right), read-only. Collapsed and narrow window (overlay below 1000px, it is wider): as the drafts panel, mirrored. */
+  #right-panel { position: relative; z-index: 8; flex: 0 0 min(420px, 40vw); display: flex; flex-direction: column; min-height: 0; min-width: 0;
+                 background: var(--menu); border-left: 1px solid var(--line); }
+  #right-panel.collapsed { flex-basis: 44px; }
+  #right-panel.collapsed #source-body, #right-panel.collapsed h2, #right-panel.collapsed .src-act { display: none; }
+  @media (max-width: 1000px) {
+    #right-panel:not(.collapsed) { position: absolute; top: 0; bottom: 0; right: 0; width: min(420px, 100vw); box-shadow: -6px 0 20px rgba(0,0,0,.4); }
+    #layout:has(#right-panel:not([hidden])) { padding-right: 44px; }
+    #right-panel.collapsed { position: absolute; top: 0; bottom: 0; right: 0; width: 44px; }
+  }
+  #right-panel .panel-head h2 { flex: 1; }
+  #right-panel button { font: inherit; font-size: 12px; color: var(--fg); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  #right-panel button:hover:not(:disabled) { background: var(--hover); }
+  #right-panel button:disabled { opacity: .35; cursor: default; }
+  #right-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #source-toggle { width: 28px; height: 28px; display: grid; place-items: center; }
+  .src-act { padding: 5px 8px; border: 1px solid var(--line) !important; }
+  #source-diff[aria-pressed="true"] { background: var(--active); color: var(--accent); }
+  #source-copy.done { color: #86efac; border-color: #166534 !important; }
+  #source-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #source-note { margin: 0 8px 6px; font-size: 12px; color: #fcd34d; }
+  #source-code { flex: 1; overflow: auto; margin: 0; padding: 4px 0 12px; background: var(--bg); border-top: 1px solid var(--line);
+                 font: 12.5px/1.55 ui-monospace, Consolas, monospace; color: #a9b1d6; }
+  .src-line { display: flex; min-width: max-content; background: var(--bg); }
+  .src-line .no { position: sticky; left: 0; flex: 0 0 3.2em; padding-right: .8em; text-align: right; color: #6b6a85; user-select: none; background: inherit; }
+  .src-line .code { white-space: pre; padding-right: 12px; }
+  .src-line.add { background: #173a2a; }
+  .src-line.add .no::before { content: '+'; float: left; padding-left: 4px; color: #86efac; }
+  .src-line.del { background: #3f1d24; }
+  .src-line.del .no::before { content: '−'; float: left; padding-left: 4px; color: #fca5a5; }
+  .src-line.del .code { opacity: .75; }
+  .src-line.err { background: #5b1d1d; box-shadow: inset 3px 0 #f87171; }
+  .src-line.err .no { color: #fca5a5; }
+  .src-wait { padding: 8px 12px; opacity: .6; }
+  #status { position: absolute; z-index: 3; right: 16px; bottom: 16px; margin: 0; padding: 4px 10px; border-radius: 6px;
+            background: var(--menu); border: 1px solid var(--line); font-size: 12px; opacity: .85; }
+</style>
+</head>
+<body>
+<div id="layout">
+  <aside id="left-panel" aria-label="Drafts">
+    <div class="panel-head">
+      <button id="panel-toggle" type="button" aria-controls="drafts-body" aria-label="Drafts panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4v16"/></svg></button>
+      <h2>Drafts</h2>
+    </div>
+    <div id="drafts-body">
+      <input id="drafts-search" type="search" placeholder="Search titles" aria-label="Search drafts by title">
+      <label class="show-archived"><input id="drafts-archived" type="checkbox"> Show archived</label>
+      <ul id="drafts-list"></ul>
+      <p id="drafts-empty" hidden></p>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="diagram"></div>
+    <p id="message" hidden></p>
+    <p id="error" hidden></p>
+    <p id="status" hidden></p>
+    <div id="revbar" hidden>
+      <select id="rev" aria-label="Revision" title="Revision"></select>
+      <button id="restore" title="Save this revision's source as a new latest revision" hidden>Restore</button>
+      <button id="newer" title="Go to the latest revision" hidden>Newer revision available</button>
+    </div>
+    <div id="tools" role="toolbar" aria-label="Annotation tools" hidden>
+      <button data-tool="select" title="Select and move (V)" aria-label="Select and move"><svg class="icon" viewBox="0 0 24 24"><path d="M5 3l14 7l-6 2l-2 6z"/></svg></button>
+      <button data-tool="pen" title="Pen (P)" aria-label="Pen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg></button>
+      <button data-tool="arrow" title="Arrow (A)" aria-label="Arrow"><svg class="icon" viewBox="0 0 24 24"><path d="M17 7l-10 10"/><path d="M8 7l9 0l0 9"/></svg></button>
+      <button data-tool="rect" title="Rectangle (R)" aria-label="Rectangle"><svg class="icon" viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/></svg></button>
+      <button data-tool="ellipse" title="Ellipse (O)" aria-label="Ellipse"><svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/></svg></button>
+      <button data-tool="text" title="Text (T)" aria-label="Text"><svg class="icon" viewBox="0 0 24 24"><path d="M6 4l12 0"/><path d="M12 4l0 16"/></svg></button>
+      <span class="sep"></span>
+      <div style="position: relative; display: flex; justify-content: center;">
+        <button id="color" title="Color" aria-label="Color"><span class="swatch" id="swatch"></span></button>
+        <div id="palette" hidden></div>
+      </div>
+      <span class="sep"></span>
+      <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon" viewBox="0 0 24 24"><path d="M9 14l-4 -4l4 -4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg></button>
+      <button id="redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="icon" viewBox="0 0 24 24"><path d="M15 14l4 -4l-4 -4"/><path d="M19 10h-11a4 4 0 1 0 0 8h1"/></svg></button>
+      <button id="trash" title="Delete selected, or clear all (Del)" aria-label="Delete"><svg class="icon" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg></button>
+    </div>
+  </main>
+  <aside id="right-panel" aria-label="Source" hidden>
+    <div class="panel-head">
+      <button id="source-toggle" type="button" aria-controls="source-body" aria-label="Source panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/></svg></button>
+      <h2>Source</h2>
+      <button id="source-diff" class="src-act" type="button" aria-pressed="false" title="Show changes against the previous revision">Diff</button>
+      <button id="source-copy" class="src-act" type="button" title="Copy this revision's full source">Copy</button>
+    </div>
+    <div id="source-body">
+      <p id="source-note" hidden></p>
+      <pre id="source-code" tabindex="0" aria-label="Diagram source"></pre>
+    </div>
+  </aside>
+</div>
+<div id="marquee" hidden></div>
+<div id="offscreen" aria-hidden="true"></div>
+
+<div id="menu" role="menu" hidden>
+  <div class="group" role="presentation">View</div>
+  <button id="fit" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8v-2a2 2 0 0 1 2 -2h2"/><path d="M4 16v2a2 2 0 0 0 2 2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M16 20h2a2 2 0 0 0 2 -2v-2"/></svg>Fit to window</span><kbd>1</kbd></button>
+  <button id="actual" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-6 -6"/><path d="M3.268 12.043a7.017 7.017 0 0 0 6.634 4.957a7.012 7.012 0 0 0 7.043 -6.131a7 7 0 0 0 -5.314 -7.672a7.021 7.021 0 0 0 -8.241 4.403"/><path d="M3 4v4h4"/></svg>Actual size</span><kbd>2</kbd></button>
+  <button id="reload" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>Reload</span><kbd>F5</kbd></button>
+  <hr role="separator" class="containers">
+  <div class="group containers" role="presentation">Containers</div>
+  <button class="containers" id="collapse-all" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l4 0l0 -4"/><path d="M3 3l6 6"/><path d="M5 15l4 0l0 4"/><path d="M3 21l6 -6"/><path d="M19 9l-4 0l0 -4"/><path d="M15 9l6 -6"/><path d="M19 15l-4 0l0 4"/><path d="M15 15l6 6"/></svg>Collapse all</span><kbd>3</kbd></button>
+  <button class="containers" id="expand-all" role="menuitem"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4l4 0l0 4"/><path d="M14 10l6 -6"/><path d="M8 20l-4 0l0 -4"/><path d="M4 20l6 -6"/><path d="M16 20l4 0l0 -4"/><path d="M14 14l6 6"/><path d="M8 4l-4 0l0 4"/><path d="M4 4l6 6"/></svg>Expand all</span><kbd>4</kbd></button>
+</div>
+<textarea id="text-input" hidden spellcheck="false" rows="1"></textarea>
+<dialog id="delete-dialog" aria-labelledby="delete-heading">
+  <h2 id="delete-heading">Delete draft?</h2>
+  <p>"<strong id="delete-name"></strong>" will be deleted with all its revisions and notes. This cannot be undone.</p>
+  <div class="buttons"><button id="delete-cancel" type="button">Cancel</button><button id="delete-confirm" type="button" class="danger">Delete</button></div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
+<script type="module" src="/app/viewer.js"></script>
+</body>
+</html>
