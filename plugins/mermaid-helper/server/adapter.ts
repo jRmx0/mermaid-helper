@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { API } from "./daemon";
 import { ensureDaemon } from "./ensure";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 const RENDER =
   "`render` says how the viewer rendered that revision: `ok`; `error` with `message` and `line` (1-based in the full source) — fix the source and call draft_modify; `no_tab` (no viewer tab open, so not checked: give the user the link); `timeout` (a tab is open but did not answer in about 3 s).";

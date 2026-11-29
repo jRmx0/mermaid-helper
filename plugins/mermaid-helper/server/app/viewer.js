@@ -2,7 +2,7 @@
 // every tab (also /) answers the daemon's render requests for any draft, off-screen.
 import { errorResult } from './lines.js';
 import { COLORS, TEXT_SIZE, shownOn, toApi, fromApi, diffIds, merge } from './notes.js';
-import { addRev, revText } from './revisions.js';
+import { addRev } from './revisions.js';
 import { mountPanel } from './drafts.js';
 import { mountSource } from './source.js';
 
@@ -10,7 +10,8 @@ const NS = 'http://www.w3.org/2000/svg';
 const ELK = 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@1.0.2/dist/mermaid-layout-elk.esm.min.mjs';
 const $ = id => document.getElementById(id);
 const box = $('diagram'), offscreen = $('offscreen');
-const draftId = location.pathname.match(/^\/view\/([a-z0-9-]{1,80})$/)?.[1] ?? null;
+const idFromPath = () => location.pathname.match(/^\/view\/([a-z0-9-]{1,80})$/)?.[1] ?? null;
+let draftId = idFromPath();                                 // changes when another draft opens in this tab (openDraft)
 
 const showError = text => { $('error').textContent = text; $('error').hidden = !text; };
 const showMessage = text => { $('message').textContent = text; $('message').hidden = !text; };
@@ -52,8 +53,11 @@ function setSource(s, r) {
 async function render(focus) {
   const code = src + '\n' + [...collapsed].map(id => `  ${id}@{ view: "collapsed" }`).join('\n');
   let svg;
-  try { ({ svg } = await mermaidRender(code)); lastSvg = svg; }
+  const id = draftId;
+  try { ({ svg } = await mermaidRender(code)); if (id !== draftId) return; lastSvg = svg; }
   catch (e) {                                                   // keep the last good diagram on screen under the error
+    if (id !== draftId) return;                                 // another draft opened meanwhile
+    if (!pz) box.replaceChildren();                             // what is on screen is another draft's diagram
     const { message, line } = errorResult(src, e);
     sourcePanel.error(rev, line);
     showError(`Render failed${line ? ` at line ${line}` : ''} (rev ${rev}):\n${message}`);
@@ -84,6 +88,7 @@ async function render(focus) {
 let lastSvg = null;
 const panel = mountPanel({
   openId: draftId,
+  open: (id, title) => openDraft(id, true, title),
   status: showStatus,
   async svgFor(d) {
     if (d.id === draftId && lastSvg && !gone) return lastSvg;
@@ -94,7 +99,56 @@ const panel = mountPanel({
 });
 
 // ---------- Source panel ----------
-const sourcePanel = mountSource({ draftId });
+const sourcePanel = mountSource({ draftId: () => draftId });
+
+// ---------- Top bar and panel widths ----------
+// Typing in the top bar (name, revision select) is not the viewer's shortcut keys.
+$('topbar').addEventListener('keydown', e => e.stopPropagation());
+
+// Draft name: shows the title (kept live from the drafts list) and renames the draft on Enter or leaving the field.
+const nameBox = $('draft-name');
+function showName(title) {
+  document.title = title;
+  if (document.activeElement !== nameBox) nameBox.value = title;
+  nameBox.hidden = false;
+}
+nameBox.onkeydown = e => {
+  if (e.key === 'Enter') nameBox.blur();
+  if (e.key === 'Escape') { nameBox.value = document.title; nameBox.blur(); }
+};
+nameBox.onblur = async () => {
+  const title = nameBox.value.trim();
+  if (!title || title === document.title) return void (nameBox.value = document.title);
+  const res = await fetch(`/api/drafts/${draftId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) })
+    .catch(e => ({ ok: false, statusText: e.message }));
+  if (res.ok) return showName(title);                       // the drafts event confirms it shortly
+  nameBox.value = document.title;
+  const body = res.json ? await res.json().catch(() => null) : null;
+  showStatus(`Cannot rename: ${body?.error?.message || res.statusText}`);
+};
+
+// Side panels resize by dragging their inner edge (or arrow keys on it); the width is kept per browser.
+for (const [id, dir] of [['left-panel', 1], ['right-panel', -1]]) {
+  const p = $(id), grip = p.querySelector('.resizer'), key = 'mh-w-' + id;
+  const setW = w => p.style.setProperty('--w', Math.round(Math.max(180, Math.min(innerWidth * 0.7, w))) + 'px');
+  const save = () => { try { localStorage.setItem(key, p.offsetWidth); } catch {} dispatchEvent(new Event('resize')); };
+  try { const w = +localStorage.getItem(key); if (w) setW(w); } catch {}
+  grip.onpointerdown = e => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('dragging');
+    const x0 = e.clientX, w0 = p.offsetWidth;
+    grip.onpointermove = m => setW(w0 + dir * (m.clientX - x0));
+    grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = grip.onpointerup = grip.onpointercancel = null; grip.classList.remove('dragging'); save(); };
+  };
+  grip.onkeydown = e => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (!step) return;
+    e.preventDefault(); e.stopPropagation();                // arrows would pan the diagram
+    setW(p.offsetWidth + dir * step);
+    save();
+  };
+}
 
 // ---------- Revisions ----------
 // rev is the revision on screen, latest the newest one. Older revisions are read-only (ro): no note edits, no selection.
@@ -105,7 +159,7 @@ const following = () => rev === latest;
 function setRevs(list) { revs = list; latest = revs.at(-1)?.rev ?? 0; }
 function updateBar() {
   $('revbar').hidden = !latest;
-  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(revText(r, latest), r.rev, false, r.rev === rev)));
+  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(`rev ${r.rev}`, r.rev, false, r.rev === rev)));
   $('restore').hidden = $('newer').hidden = !ro();
   document.querySelectorAll('#tools button').forEach(b => { if (b.id !== 'undo' && b.id !== 'redo') b.disabled = ro(); });
   if (ro()) { closeText(false); draft = null; setTool('select'); }
@@ -149,9 +203,11 @@ async function loadDraft() {
 
 // ---------- Events ----------
 // EventSource retries by itself after a dropped stream; when it gives up (CLOSED), start a new one.
-let api = null, gone = false;
+let api = null, gone = false, stream = null;
+// Per-draft events (notes, revision) go only to streams opened for that draft, so opening another draft reconnects.
 function connect() {
-  const es = new EventSource('/api/events' + (draftId ? `?draft=${draftId}` : ''));
+  stream?.close();
+  const es = stream = new EventSource('/api/events' + (draftId ? `?draft=${draftId}` : ''));
   es.addEventListener('hello', async e => {
     const h = JSON.parse(e.data);
     if (api !== null && h.api !== api) return location.reload();   // a different daemon version: load its viewer
@@ -159,9 +215,9 @@ function connect() {
     api = h.api;
     showStatus('');
     panel.load();                                                 // first load, or catch up after a reconnect
-    if (again && draftId && !gone) {                              // revisions may have been saved while disconnected
-      const d = await loadDraft().catch(() => null);
-      if (d) {
+    if (again && draftId && !gone && rev) {                       // revisions may have been saved while disconnected
+      const id = draftId, d = await loadDraft().catch(() => null);
+      if (d && id === draftId) {
         const was = following();
         setRevs(d.draft.revisions);
         if (was && latest > rev) { setSource(d.source, latest); render(); }
@@ -185,12 +241,13 @@ function connect() {
     panel.update(all);
     if (!draftId || gone || !rev) return;
     const d = all.find(x => x.id === draftId);
-    if (d) document.title = d.title;
-    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = true; sourcePanel.hide(); pz = null; }
+    if (d) showName(d.title);
+    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = nameBox.hidden = true; sourcePanel.hide(); pz = null; }
   });
   es.onerror = () => {
+    if (es !== stream) return;                                    // replaced by openDraft
     showStatus('Daemon not reachable, reconnecting…');
-    if (es.readyState === EventSource.CLOSED) setTimeout(connect, 2000);
+    if (es.readyState === EventSource.CLOSED) setTimeout(() => es === stream && connect(), 2000);
   };
 }
 
@@ -344,7 +401,7 @@ function revLabel(a) {
 function drawAnnotations() {
   const sel = [...selected].sort().join();                  // the selection is saved too (Note.selected)
   if (sel !== lastSel) { lastSel = sel; selDirty = true; schedule(); }
-  if (!box.querySelector('.svg-pan-zoom_viewport')) return;
+  if (!pz || !box.querySelector('.svg-pan-zoom_viewport')) return;   // !pz: nothing drawn, or the last draft's SVG
   const g = layer(), list = shown();
   const kids = [...list.map(shape), ...list.filter(a => a.rev < rev).map(revLabel), ...(draft ? [shape(draft)] : [])];
   const ea = editing && !ro() && anns.find(a => a.id === editing);
@@ -741,23 +798,62 @@ try {
   showMessage('Cannot load Mermaid from cdn.jsdelivr.net. Check the internet connection, then reload the page.');
   throw new Error('mermaid-helper: CDN scripts did not load');
 }
-connect();
-if (!draftId) showMessage('No draft open.');
-else {
+// t: the openDraft call this load belongs to; a newer one makes it stop.
+let opening = 0;
+async function showDraft(t) {
+  if (!draftId) { document.title = 'mermaid-helper'; sourcePanel.hide(); return showMessage('No draft open.'); }
+  // Not found or failed: clear what the previous draft left on screen (openDraft keeps it until the new one is drawn).
+  const blank = () => { box.replaceChildren(); $('tools').hidden = $('revbar').hidden = nameBox.hidden = true; sourcePanel.hide(); };
   try {
     const d = await loadDraft();
-    if (d) {
-      document.title = d.draft.title;
-      setRevs(d.draft.revisions);
-      setSource(d.source, latest);
-      applyNotes(d.notes.seq, d.notes.notes);
-      // A hidden browser pane has a 0x0 window, where svg-pan-zoom fails: wait until the page gets a size.
-      while (!box.clientWidth || !box.clientHeight) await new Promise(r => addEventListener('resize', r, { once: true }));
-      $('tools').hidden = false;
-      await render();
-      setTool('select');
-      updateBar();
-    }
-  } catch (e) { showError(String(e?.message || e)); }
+    if (t !== opening) return;
+    if (!d) return blank();
+    showName(d.draft.title);
+    setRevs(d.draft.revisions);
+    setSource(d.source, latest);
+    applyNotes(d.notes.seq, d.notes.notes);
+    // A hidden browser pane has a 0x0 window, where svg-pan-zoom fails: wait until the page gets a size.
+    while (!box.clientWidth || !box.clientHeight) await new Promise(r => addEventListener('resize', r, { once: true }));
+    if (t !== opening) return;
+    $('tools').hidden = false;
+    await render();
+    setTool('select');
+    updateBar();
+  } catch (e) { if (t === opening) { blank(); showError(String(e?.message || e)); } }
 }
+
+// Open another draft in this tab without reloading: save the notes of the one being left, reset the per-draft state, load.
+// push: add a history entry (a click in the panel); false for Back/Forward, where the URL already changed.
+// The top bar, toolbar and old diagram stay on screen until the new draft replaces them, so nothing flickers.
+async function openDraft(id, push, title) {
+  if (id === draftId) return;
+  const t = ++opening;
+  closeText(true);
+  while (saving) await new Promise(r => setTimeout(r, 50));
+  clearTimeout(saveTimer);
+  await flush();
+  if (t !== opening) return;
+  if (dirty.size || selDirty) {                             // not saved: stay, so no note is lost
+    if (!push) history.replaceState(null, '', location.origin + (draftId ? `/view/${draftId}` : '/'));
+    return showStatus('Notes not saved yet, so the draft stays open. Try again in a moment.');
+  }
+  clearTimeout(saveTimer);
+  if (push) history.pushState(null, '', id ? `/view/${id}` : '/');
+  draftId = id; nav++; gone = false;
+  anns = []; undoStack = []; redoStack = []; selected = new Set(); editing = null; draft = null;
+  seq = 0; lastSel = '';
+  src = ''; rev = 0; lastSvg = null; setRevs([]); collapsed.clear();
+  pz?.destroy(); pz = null;                                 // the old SVG stays until render() replaces it; next draw fits
+  showError(''); showMessage(''); showStatus('');
+  if (title) showName(title);
+  if (!id) { box.replaceChildren(); $('tools').hidden = $('revbar').hidden = nameBox.hidden = true; }
+  sourcePanel.reset();
+  panel.setCurrent(id);
+  connect();
+  await showDraft(t);
+}
+addEventListener('popstate', () => openDraft(idFromPath(), false));
+
+connect();
+showDraft(opening);
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 // @ts-ignore plain JS served to the browser
-import { lineDiff, toLines, frontmatterLines } from "./app/source.js";
+import { lineDiff, toLines, frontmatterLines, keywordLine } from "./app/source.js";
 
 const ops = (a: string[], b: string[]) => lineDiff(a, b).map((d: any) => `${d.op[0]}${d.n} ${d.text}`);
 
@@ -31,4 +31,9 @@ test("frontmatterLines counts the --- block", () => {
   expect(frontmatterLines(["---", "config:", "  theme: dark", "---", "flowchart TD"])).toBe(4);
   expect(frontmatterLines(["flowchart TD", "---"])).toBe(0);
   expect(frontmatterLines(["---", "never closed"])).toBe(0);
+});
+
+test("keywordLine skips blank and %% comment lines", () => {
+  expect(keywordLine(["", "%% note", "  agentflow-beta LR", "a --> b"])).toBe(2);
+  expect(keywordLine(["", "%% only"])).toBe(-1);
 });
