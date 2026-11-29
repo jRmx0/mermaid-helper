@@ -1,6 +1,6 @@
 ---
 name: mermaid-agentflow
-description: Draw Mermaid Agentflow diagrams (agentflow-beta) of AI agent workflows. Use when the user wants a diagram of an AI agent, a multi-agent pipeline, an agent's tools, reference documents, decisions, review loops or failure paths, or asks to "draw how the agents work together". Shows the draft with the mermaid-viewer skill.
+description: Draw Mermaid Agentflow diagrams (agentflow-beta) of AI agent workflows. Use when the user wants a diagram of an AI agent, a multi-agent pipeline, an agent's tools, reference documents, decisions, review loops or failure paths, or asks to "draw how the agents work together". Hands the drawing to the mermaid-viewer skill, which saves the draft and gives the link.
 ---
 
 # Mermaid Agentflow
@@ -54,18 +54,7 @@ Agentflow has its own configuration namespace `agentflow` with `nodeSpacing` and
 
 ## Drawing rules
 
-Start every diagram with this frontmatter. The style then travels with the diagram into the document. Other renderers use `default`, `classic` and `dagre` when the frontmatter does not set them.
-
-```
----
-config:
-  theme: redux-dark-color
-  look: neo
-  layout: elk
----
-```
-
-Use `theme: redux-color` (light) only when the user asks for it.
+Start the source with the frontmatter that the `mermaid-viewer` skill prescribes (theme, look, layout), then the `agentflow-beta` header. Other renderers use `default`, `classic` and `dagre` when the frontmatter does not set them.
 
 ## Examples
 
@@ -77,11 +66,11 @@ All examples in `examples/` render with Mermaid 12.3.0.
 | `examples/02-review-loop.mmd` | Two agents, review loop, failure path |
 | `examples/03-collapsed.mmd` | Three agents, the middle one collapsed, failure path out of it |
 
-## Checklist before you show the diagram
+## Checklist before you save the diagram
 
-- The frontmatter sets theme, look and layout.
+- The source starts with the viewer skill's frontmatter.
 - The header is `agentflow-beta` with the direction on the same line.
 
 ## Last step
 
-Show the draft with the `mermaid-viewer` skill.
+Hand off to the `mermaid-viewer` skill: it saves the draft with `draft_insert` and gives the user the link.
