@@ -2,6 +2,7 @@
 // every tab (also /) answers the daemon's render requests for any draft, off-screen.
 import { errorResult } from './lines.js';
 import { COLORS, TEXT_SIZE, shownOn, toApi, fromApi, diffIds, merge } from './notes.js';
+import { addRev, revText } from './revisions.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const ELK = 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@1.0.2/dist/mermaid-layout-elk.esm.min.mjs';
@@ -72,12 +73,49 @@ async function render(focus) {
   } else pz.pan(keep.pan);                                      // same scale and pan: diagram units land where they were
 }
 
-// A newer revision (live event or after a reconnect). Older or repeated ones are ignored.
-function showRevision(source, r) {
-  if (r <= rev) return;
-  setSource(source, r);
-  return render();
+// ---------- Revisions ----------
+// rev is the revision on screen, latest the newest one. Older revisions are read-only (ro): no note edits, no selection.
+// A new revision is followed only while on the latest; otherwise the "newer revision available" chip appears.
+let revs = [], latest = 0, nav = 0;
+const ro = () => rev < latest;
+const following = () => rev === latest;
+function setRevs(list) { revs = list; latest = revs.at(-1)?.rev ?? 0; }
+function updateBar() {
+  $('revbar').hidden = !latest;
+  $('rev').replaceChildren(...revs.toReversed().map(r => new Option(revText(r, latest), r.rev, false, r.rev === rev)));
+  $('restore').hidden = $('newer').hidden = !ro();
+  document.querySelectorAll('#tools button').forEach(b => { if (b.id !== 'undo' && b.id !== 'redo') b.disabled = ro(); });
+  if (ro()) { closeText(false); draft = null; setTool('select'); }
+  drawAnnotations();                                        // undo/redo state and selection marks follow ro()
 }
+// A revision from a live event ({ rev, created, restoredFrom?, source }).
+function onRevision(r) {
+  const was = following(), next = addRev(revs, r);
+  if (!next) return;
+  setRevs(next);
+  if (was) { setSource(r.source, r.rev); render(); }
+  updateBar();
+}
+// Show revision n. View (zoom, pan, collapsed containers) is kept, as for a live redraw.
+async function goTo(n) {
+  const t = ++nav, res = await fetch(`/api/drafts/${draftId}/revisions/${n}`, { cache: 'no-store' });
+  if (!res.ok) return showStatus(`Cannot load rev ${n}: HTTP ${res.status}`);
+  const r = await res.json();
+  if (t !== nav || gone) return;                            // the user picked another revision meanwhile
+  const next = addRev(revs, r);
+  if (next) setRevs(next);
+  setSource(r.source, r.rev);
+  updateBar();
+  await render();
+}
+$('rev').onchange = e => goTo(+e.target.value);
+$('newer').onclick = () => goTo(latest);
+$('restore').onclick = async () => {
+  const res = await fetch(`/api/drafts/${draftId}/restore`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev }) })
+    .catch(e => ({ ok: false, statusText: e.message }));
+  if (!res.ok) return showStatus(`Restore failed: ${res.status ?? ''} ${res.statusText}`);
+  goTo((await res.json()).rev);                             // the new latest; its revision event may come before or after
+};
 
 async function loadDraft() {
   const res = await fetch(`/api/drafts/${draftId}`, { cache: 'no-store' });
@@ -99,7 +137,13 @@ function connect() {
     showStatus('');
     if (again && draftId && !gone) {                              // revisions may have been saved while disconnected
       const d = await loadDraft().catch(() => null);
-      if (d) { showRevision(d.source, d.draft.rev); applyNotes(d.notes.seq, d.notes.notes); }
+      if (d) {
+        const was = following();
+        setRevs(d.draft.revisions);
+        if (was && latest > rev) { setSource(d.source, latest); render(); }
+        updateBar();
+        applyNotes(d.notes.seq, d.notes.notes);
+      }
       if (dirty.size || selDirty) schedule(0);                  // edits made while the daemon was away
     }
   });
@@ -110,13 +154,13 @@ function connect() {
   es.addEventListener('render', e => answerRender(JSON.parse(e.data)));
   es.addEventListener('revision', e => {
     const r = JSON.parse(e.data);
-    if (r.id === draftId && !gone) showRevision(r.source, r.rev);
+    if (r.id === draftId && !gone && rev) onRevision(r);
   });
   es.addEventListener('drafts', e => {
     if (!draftId || gone || !rev) return;
     const d = JSON.parse(e.data).drafts.find(x => x.id === draftId);
     if (d) document.title = d.title;
-    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = true; pz = null; }
+    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = true; pz = null; }
   });
   es.onerror = () => {
     showStatus('Daemon not reachable, reconnecting…');
@@ -195,7 +239,7 @@ function applyNotes(newSeq, list) {
   anns = merge(list.map(fromApi), anns, mine);
   seq = newSeq;
   if (!mine.size) { undoStack = []; redoStack = []; }
-  const ids = new Set(shown().map(a => a.id));
+  const ids = new Set(anns.filter(a => shownOn(a, latest)).map(a => a.id));   // not shown(): an old revision keeps the selection
   selected = new Set([...selected].filter(id => ids.has(id)));
   if (editing && !ids.has(editing)) editing = null;
   drawAnnotations();
@@ -207,7 +251,7 @@ function commit(next) {
   anns = next; drawAnnotations(); touch(diffIds(before, anns));
 }
 function step(from, to) {
-  if (!from.length) return;
+  if (!from.length || ro()) return;
   const before = anns;
   to.push(JSON.stringify(anns)); anns = JSON.parse(from.pop());
   selected = new Set(); editing = null; drawAnnotations(); touch(diffIds(before, anns));
@@ -259,7 +303,7 @@ function shape(a) {
   el.classList.add('ann');
   el.dataset.ann = a.id;
   if (a.type !== 'text') el.setAttribute('pointer-events', 'visibleStroke');
-  if (selected.has(a.id)) el.classList.add('ann-selected');
+  if (selected.has(a.id) && !ro()) el.classList.add('ann-selected');
   if (a.rev < rev) el.setAttribute('opacity', 0.45);       // drawn on an older revision
   return el;
 }
@@ -277,11 +321,11 @@ function drawAnnotations() {
   if (!box.querySelector('.svg-pan-zoom_viewport')) return;
   const g = layer(), list = shown();
   const kids = [...list.map(shape), ...list.filter(a => a.rev < rev).map(revLabel), ...(draft ? [shape(draft)] : [])];
-  const ea = editing && anns.find(a => a.id === editing);
+  const ea = editing && !ro() && anns.find(a => a.id === editing);
   if (ea) kids.push(handles(ea));
   g.replaceChildren(...kids);
-  document.getElementById('undo').disabled = !undoStack.length;
-  document.getElementById('redo').disabled = !redoStack.length;
+  document.getElementById('undo').disabled = ro() || !undoStack.length;
+  document.getElementById('redo').disabled = ro() || !redoStack.length;
 }
 
 // Edit mode (double-click in Select and move): an arrow gets a handle on each end,
@@ -314,6 +358,7 @@ function handles(a) {
 }
 
 function setTool(t) {
+  if (ro() && t !== 'select') return;                       // old revision: no drawing
   tool = t;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
   box.classList.toggle('drawing', ['pen', 'arrow', 'rect', 'ellipse'].includes(t));
@@ -324,6 +369,7 @@ function setTool(t) {
 function select(id) { selected = new Set(id ? [id] : []); if (id !== editing) editing = null; drawAnnotations(); }
 // Delete is soft: the note keeps its place in the list with `deleted` set to the latest revision.
 function remove() {
+  if (ro()) return;
   const ids = selected.size ? selected : new Set(shown().map(a => a.id));   // nothing selected: clear all (Undo brings it back)
   if (!ids.size) return;
   commit(anns.map(a => ids.has(a.id) ? { ...a, deleted: rev } : a));
@@ -355,7 +401,7 @@ box.addEventListener('pointerup', e => {
 // a quick second press on the same note opens edit mode.
 let moving = null, lastPress = null;
 box.addEventListener('pointerdown', e => {
-  const el = e.button === 0 && tool === 'select' && e.target.closest('[data-ann]');
+  const el = e.button === 0 && tool === 'select' && !ro() && e.target.closest('[data-ann]');
   if (!el) return;
   const a = anns.find(x => x.id === el.dataset.ann);
   if (e.shiftKey) {
@@ -392,7 +438,7 @@ box.addEventListener('pointerup', e => {
 const marqueeEl = document.getElementById('marquee');
 let marquee = null;
 box.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || tool !== 'select' || e.target.closest('[data-ann], .handle')) return;
+  if (e.button !== 0 || tool !== 'select' || ro() || e.target.closest('[data-ann], .handle')) return;
   marquee = { x: e.clientX, y: e.clientY, add: e.shiftKey, base: new Set(e.shiftKey ? selected : []) };
   box.setPointerCapture(e.pointerId);
 });
@@ -676,13 +722,15 @@ else {
     const d = await loadDraft();
     if (d) {
       document.title = d.draft.title;
-      setSource(d.source, d.draft.rev);
+      setRevs(d.draft.revisions);
+      setSource(d.source, latest);
       applyNotes(d.notes.seq, d.notes.notes);
       // A hidden browser pane has a 0x0 window, where svg-pan-zoom fails: wait until the page gets a size.
       while (!box.clientWidth || !box.clientHeight) await new Promise(r => addEventListener('resize', r, { once: true }));
       $('tools').hidden = false;
       await render();
       setTool('select');
+      updateBar();
     }
   } catch (e) { showError(String(e?.message || e)); }
 }
