@@ -1,0 +1,31 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+agentflow-beta TB
+  request["Release notes request"]@{ shape: input }
+
+  flow writer["Writer Agent"]
+    gather["changelog_search"]@{ shape: tool }
+    draft["Draft notes"]@{ shape: task }
+    gather --> draft
+  end
+
+  flow reviewer["Review Agent"]
+    check["Check facts and tone"]@{ shape: task }
+    guide["Style guide"]@{ shape: refdoc }
+    ok["Approved?"]@{ shape: decision }
+    check --> ok
+    check -.- guide
+  end
+
+  publish["Publish notes"]@{ shape: action }
+  empty["Report: no changes"]@{ shape: action }
+
+  request --> gather
+  draft --> check
+  ok -- yes --> publish
+  ok -- no --> draft
+  gather -- no changes found --x empty
