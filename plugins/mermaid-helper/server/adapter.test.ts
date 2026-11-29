@@ -117,7 +117,7 @@ describe("tools against a test daemon", () => {
   });
 
   test("draft_modify", async () => {
-    expect((await a.tool("draft_modify", { id, source: src2 })).json()).toMatchObject({ id, rev: 2, render: { state: "no_tab", rev: 2 } });
+    expect((await a.tool("draft_modify", { id, source: src2 })).json()).toEqual({ id, rev: 2, render: { state: "no_tab", rev: 2 } });
   });
 
   test("draft_get_revision", async () => {

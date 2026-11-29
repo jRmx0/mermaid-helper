@@ -39,7 +39,7 @@ export const TOOLS: Tool[] = [
     description: `Save a new revision of an existing draft. Always send the whole diagram source: it replaces the previous revision entirely. Older revisions and the user's notes are kept. Fails if the id does not exist (it never creates a draft). Returns the new \`rev\` and \`render\`. ${RENDER}`,
     inputSchema: schema({ id: ID, source: SOURCE }, ["id", "source"]),
     call: (a) => ["POST", `/api/drafts/${id(a)}/revisions`, { source: a.source }],
-    result: (r) => ({ id: r.draft.id, rev: r.rev, link: r.draft.link, render: r.render }),
+    result: (r) => ({ id: r.draft.id, rev: r.rev, render: r.render }),
   },
   {
     name: "draft_get_notes",
