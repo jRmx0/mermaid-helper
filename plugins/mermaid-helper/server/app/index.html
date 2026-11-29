@@ -56,7 +56,13 @@
   #text-input { position: fixed; z-index: 6; background: transparent; border: 0; padding: 0; margin: 0;
                 outline: 1px dashed var(--accent); outline-offset: 3px; resize: none; overflow: hidden; white-space: pre;
                 font: 16px/20px Inter, system-ui, sans-serif; min-width: 80px; }
-  #error { position: absolute; z-index: 3; top: 12px; left: 16px; right: 16px; margin: 0; padding: 8px 12px; border-radius: 8px;
+  /* Revision selector, top left of the stage. */
+  #revbar { position: absolute; z-index: 5; top: 12px; left: 16px; display: flex; gap: 6px; align-items: center; }
+  #revbar select, #revbar button { font: inherit; font-size: 13px; color: var(--fg); background: var(--menu); border: 1px solid var(--line);
+                                   border-radius: 7px; padding: 5px 8px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  #revbar button:hover, #revbar select:hover { background: var(--hover); }
+  #revbar #newer { border-color: var(--accent); color: var(--accent); }
+  #error { position: absolute; z-index: 3; top: 52px; left: 16px; right: 16px; margin: 0; padding: 8px 12px; border-radius: 8px;
            background: rgba(30, 29, 42, .92); border: 1px solid #7f1d1d; color: #fca5a5; white-space: pre-wrap; font-family: ui-monospace, monospace; }
   #message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; opacity: .7; font-size: 16px; }
   #status { position: absolute; z-index: 3; right: 16px; bottom: 16px; margin: 0; padding: 4px 10px; border-radius: 6px;
@@ -71,6 +77,11 @@
     <p id="message" hidden></p>
     <p id="error" hidden></p>
     <p id="status" hidden></p>
+    <div id="revbar" hidden>
+      <select id="rev" aria-label="Revision" title="Revision"></select>
+      <button id="restore" title="Save this revision's source as a new latest revision" hidden>Restore</button>
+      <button id="newer" title="Go to the latest revision" hidden>Newer revision available</button>
+    </div>
     <div id="tools" role="toolbar" aria-label="Annotation tools" hidden>
       <button data-tool="select" title="Select and move (V)" aria-label="Select and move"><svg class="icon" viewBox="0 0 24 24"><path d="M5 3l14 7l-6 2l-2 6z"/></svg></button>
       <button data-tool="pen" title="Pen (P)" aria-label="Pen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg></button>
