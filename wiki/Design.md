@@ -75,7 +75,7 @@ flowchart LR
 
 - A stdio MCP server declared in the plugin, started by Claude Code once per session, stateless. Hand-written newline-delimited JSON-RPC, no SDK: `initialize` (echo the client's `protocolVersion`, `capabilities: { tools: {} }`), `tools/list`, `tools/call`, `ping`; never reply to notifications; `-32601` for anything else; tool failures as `isError: true` results; exit on stdin EOF. Nothing but MCP messages on stdout; diagnostics go to stderr.
 - On every tool call: check `/api/health`.
-  - Down: spawn the daemon detached so it outlives the session, then poll health for about 3 s. If two adapters spawn at once, the loser gets `EADDRINUSE` and exits quietly.
+  - Down: spawn the daemon through a short-lived launcher so it outlives the session (see [Spike findings](#spike-findings-windows-2026-11-29)), then poll health for about 3 s. If two adapters spawn at once, the loser gets `EADDRINUSE` and exits quietly.
   - Older `api` than the adapter's: `POST /api/shutdown`, then respawn. This handles plugin updates while an old daemon runs.
   - Something else on 4178: fail with a clear message, never loop.
 - Sends its working folder with `draft_insert` so the daemon can set the draft's project.
@@ -151,7 +151,24 @@ The plugin sits in a subfolder so `wiki/`, tests and the repo `CLAUDE.md` are no
 
 ## Risks
 
-- **Daemon killed at session end (Windows).** Claude Code ends the MCP server's process tree when a session closes. The daemon must be spawned so it leaves that tree (`child_process.spawn` with `detached`, `unref`; fallback `cmd /c start "" /b`). Gated by the first issue: a spike that proves it, plus exclusive port binding and Bun on the desktop app's `PATH`.
+- **Daemon killed at session end (Windows).** Claude Code ends the MCP server's process tree when a session closes. Mitigated by the launcher spawn below; one check is still manual (closing the desktop app itself).
+
+## Spike findings (Windows, 2026-11-29)
+
+From [issue 1](https://github.com/jRmx0/mermaid-helper/issues/1), on Windows 11, Bun 1.4.3, Claude Code 2.1.329. Four spawn methods were tried from a stdio MCP server, each starting a small Bun HTTP server:
+
+| Method | Headless `claude -p` session ends | Forced tree kill (`taskkill /T /F` on the parent) |
+|---|---|---|
+| Attached child (control) | dies | dies |
+| `spawn(bun, …, { detached: true, stdio: "ignore", windowsHide: true }).unref()` | survives | **dies**: tree kill follows the live parent link |
+| `cmd /c start "" /b bun …` | survives | survives |
+| **Launcher**: detached Bun process that spawns the daemon detached, then exits | survives | survives |
+
+- **Use the launcher.** The adapter spawns a launcher (detached, `stdio: "ignore"`, `windowsHide: true`, `unref`). The launcher spawns the daemon the same way and exits at once. The daemon's parent is then gone, so no tree kill reaches it. It is pure Bun, with no `cmd` quoting. The launcher can be the adapter's own entry with a flag instead of a separate file.
+- **Job object:** processes started by the Claude desktop app run inside a Windows job without `KILL_ON_JOB_CLOSE`, so orphans are not killed when the job's handles close. An explicit `TerminateJobObject` by the app would still kill them; that is not observed yet (manual check: close the desktop app, then `curl http://127.0.0.1:<port>/`).
+- **Exclusive bind:** a second Bun server on a taken port fails with `EADDRINUSE`; Bun does not share the port on Windows.
+- **`bun` on PATH:** the Claude Code process and its MCP servers see `~/.bun/bin` on `PATH` (desktop app and CLI).
+- **Working folder:** the MCP server starts in the session's folder (`process.cwd()`), so the adapter can use it as the draft's project folder.
 - **Old loose skills.** Not installed in `~/.claude/skills` and no old drafts exist, so no migration. If the old zip was uploaded as skills elsewhere (for example Claude Desktop), the setup page says to switch them off, since they trigger on the same requests and use browser tools.
 - **Plugin cache path is versioned.** An old daemon may serve files from a plugin copy removed after an update. The version handshake restarts it.
 
