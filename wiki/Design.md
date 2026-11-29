@@ -151,7 +151,7 @@ The plugin sits in a subfolder so `wiki/`, tests and the repo `CLAUDE.md` are no
 
 ## Risks
 
-- **Daemon killed at session end (Windows).** Claude Code ends the MCP server's process tree when a session closes. Mitigated by the launcher spawn below; one check is still manual (closing the desktop app itself).
+- **Daemon killed at session end (Windows).** Claude Code ends the MCP server's process tree when a session closes. Solved by the launcher spawn below, verified for session end, forced tree kill and quitting the desktop app.
 
 ## Spike findings (Windows, 2026-11-29)
 
@@ -165,7 +165,7 @@ From [issue 1](https://github.com/jRmx0/mermaid-helper/issues/1), on Windows 11,
 | **Launcher**: detached Bun process that spawns the daemon detached, then exits | survives | survives |
 
 - **Use the launcher.** The adapter spawns a launcher (detached, `stdio: "ignore"`, `windowsHide: true`, `unref`). The launcher spawns the daemon the same way and exits at once. The daemon's parent is then gone, so no tree kill reaches it. It is pure Bun, with no `cmd` quoting. The launcher can be the adapter's own entry with a flag instead of a separate file.
-- **Job object:** processes started by the Claude desktop app run inside a Windows job without `KILL_ON_JOB_CLOSE`, so orphans are not killed when the job's handles close. An explicit `TerminateJobObject` by the app would still kill them; that is not observed yet (manual check: close the desktop app, then `curl http://127.0.0.1:<port>/`).
+- **Job object:** processes started by the Claude desktop app run inside a Windows job without `KILL_ON_JOB_CLOSE`, so orphans are not killed when the job's handles close. Verified: a launcher-spawned daemon kept running (same pid) after quitting and reopening the desktop app.
 - **Exclusive bind:** a second Bun server on a taken port fails with `EADDRINUSE`; Bun does not share the port on Windows.
 - **`bun` on PATH:** the Claude Code process and its MCP servers see `~/.bun/bin` on `PATH` (desktop app and CLI).
 - **Working folder:** the MCP server starts in the session's folder (`process.cwd()`), so the adapter can use it as the draft's project folder.
