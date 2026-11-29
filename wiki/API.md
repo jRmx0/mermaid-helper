@@ -36,7 +36,7 @@ Data root: `~/.mermaid-helper` (the user's home folder from `os.homedir()`). Dra
   status.json
 ```
 
-- Every file is written atomically (temp file in the same folder, then rename) with a short retry on Windows `EPERM`; writes are serialized inside the daemon ([Design](Design.md#viewer-daemon-serverts)).
+- Every file is written atomically (temp file in the same folder, then rename) with a short retry on Windows `EPERM`; writes are serialized inside the daemon ([Design](Design.md#viewer-daemon-daemonts)).
 - Order on a save: revision file first, then `meta.json`. `meta.json` is the truth: a revision file not listed there is a leftover of a crash and may be overwritten by the next save *(builder's call)*.
 - A draft folder whose `meta.json` cannot be read or parsed is left out of lists and logged, never deleted or repaired *(builder's call)*.
 - Nothing is deleted except by `DELETE /api/drafts/<id>`, which removes the whole folder.
