@@ -1,0 +1,28 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+agentflow-beta TB
+  flow intake["Intake Agent"]
+    upload["Invoice PDF"]@{ shape: input }
+    extract["Extract fields"]@{ shape: task }
+    upload --> extract
+  end
+
+  flow checks["Validation Agent"]
+    lookup["vendor_lookup"]@{ shape: tool }
+    match["Match purchase order"]@{ shape: task }
+    lookup --> match
+  end
+  checks@{ view: "collapsed" }
+
+  flow posting["Posting Agent"]
+    post["Post invoice"]@{ shape: action }
+    reject["Flag for review"]@{ shape: action }
+  end
+
+  extract --> lookup
+  match --> post
+  match -- no PO match --x reject

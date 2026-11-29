@@ -1,0 +1,21 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+agentflow-beta LR
+  flow support["Support Agent"]
+    ticket["Customer ticket"]@{ shape: input }
+    classify["Classify issue"]@{ shape: task }
+    search["kb_search"]@{ shape: tool }
+    kb["Help center articles"]@{ shape: refdoc }
+    known["Known issue?"]@{ shape: decision }
+    reply["Send reply"]@{ shape: action }
+    escalate["Escalate to human"]@{ shape: action }
+
+    ticket --> classify --> search --> known
+    search -.- kb
+    known -- yes --> reply
+    known -- no --> escalate
+  end
