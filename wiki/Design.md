@@ -174,6 +174,6 @@ From [issue 1](https://github.com/jRmx0/mermaid-helper/issues/1), on Windows 11,
 
 ## Left to the builder
 
-- Exact API routes and JSON shapes, written down in the daemon issue before the viewer work starts.
+- Exact API routes and JSON shapes: written down in [API contract](API.md).
 - Viewer styling and layout details within the three areas.
 - Daemon log location.
