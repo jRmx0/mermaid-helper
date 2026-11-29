@@ -1,6 +1,7 @@
 // mermaid-helper viewer. /view/<id> shows one draft and redraws it on every new revision;
 // every tab (also /) answers the daemon's render requests for any draft, off-screen.
 import { errorResult } from './lines.js';
+import { COLORS, TEXT_SIZE, shownOn, toApi, fromApi, diffIds, merge } from './notes.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const ELK = 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@1.0.2/dist/mermaid-layout-elk.esm.min.mjs';
@@ -98,8 +99,13 @@ function connect() {
     showStatus('');
     if (again && draftId && !gone) {                              // revisions may have been saved while disconnected
       const d = await loadDraft().catch(() => null);
-      if (d) showRevision(d.source, d.draft.rev);
+      if (d) { showRevision(d.source, d.draft.rev); applyNotes(d.notes.seq, d.notes.notes); }
+      if (dirty.size || selDirty) schedule(0);                  // edits made while the daemon was away
     }
+  });
+  es.addEventListener('notes', e => {
+    const n = JSON.parse(e.data);
+    if (n.id === draftId && !gone) applyNotes(n.seq, n.notes);
   });
   es.addEventListener('render', e => answerRender(JSON.parse(e.data)));
   es.addEventListener('revision', e => {
@@ -118,7 +124,7 @@ function connect() {
   };
 }
 
-// ---------- Diagram interaction (unchanged from the skill viewer, except notes are keyed by draft id) ----------
+// ---------- Diagram interaction ----------
 // Nothing drawn yet (no draft, or its first render failed): the diagram ignores the mouse.
 box.addEventListener('pointerdown', e => { if (!pz) e.stopImmediatePropagation(); }, true);
 
@@ -143,21 +149,68 @@ const findTarget = (el, id) => collapsedNode(el, id) || el.querySelector(`[data-
 
 // ---------- Annotations ----------
 // Stored in diagram coordinates (inside svg-pan-zoom's viewport group), so they follow pan and zoom.
-const STORE = 'mermaid-viewer-notes:' + draftId;           // one set of notes per draft, local to this browser until issue 14
-const COLORS = { '#ef4444': 'red', '#facc15': 'yellow', '#22c55e': 'green', '#60a5fa': 'blue', '#f5f5f5': 'white' };
+// anns holds every note of the draft (deleted ones too), as viewer notes (see notes.js); only those shownOn(rev) are drawn.
 let anns = [], undoStack = [], redoStack = [], tool = 'select', color = '#ef4444', selected = new Set(), editing = null, draft = null;
-try { anns = JSON.parse(localStorage.getItem(STORE)) || []; } catch {}
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(anns)); } catch {} };
 const uid = () => Math.random().toString(36).slice(2, 9);
+const shown = () => anns.filter(a => shownOn(a, rev));
+
+// ---------- Saving to the daemon ----------
+// Edits mark note ids dirty; 300 ms after the last edit the whole list goes to PUT .../notes with the last seen seq.
+// On 409 (another tab saved first) this tab's changed notes are merged into the returned list and sent again.
+let seq = 0, dirty = new Set(), inflight = new Set(), selDirty = false, lastSel = '', saveTimer, saving = false;
+const touch = ids => { ids.forEach(id => dirty.add(id)); schedule(); };
+const schedule = (ms = 300) => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, ms); };
+const putNotes = (keepalive = false) => fetch(`/api/drafts/${draftId}/notes`, {
+  method: 'PUT', keepalive, headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ seq, notes: anns.map(a => toApi(a, selected)) }),
+});
+async function flush() {
+  if (gone || (!dirty.size && !selDirty)) return;
+  if (saving) return schedule();
+  saving = true; inflight = dirty; dirty = new Set(); selDirty = false;
+  try {
+    let res = await putNotes();
+    while (res.status === 409) {                            // merge into the current list and try again
+      const c = await res.json();
+      applyNotes(c.seq, c.notes);
+      res = await putNotes();
+    }
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `HTTP ${res.status}`);
+    seq = Math.max(seq, (await res.json()).seq);
+    showStatus('');
+  } catch (e) {
+    inflight.forEach(id => dirty.add(id)); selDirty = true;  // keep the change; retried on the next edit or reconnect
+    showStatus(`Notes not saved: ${e.message}`);
+    if (e instanceof TypeError) schedule(2000);             // fetch failed: daemon down, try again soon
+  } finally { inflight = new Set(); saving = false; }
+}
+// Closing the tab inside the debounce window: send what is pending without waiting for an answer.
+addEventListener('pagehide', () => { if (draftId && !gone && (dirty.size || selDirty)) putNotes(true).catch(() => {}); });
+
+// A newer list from the daemon (load, notes event, reconnect, 409): it replaces the local copy, except notes this tab
+// changed and has not saved yet. Undo history from before would undo the other tab's work, so it is dropped.
+function applyNotes(newSeq, list) {
+  if (newSeq <= seq && anns.length) return;
+  const mine = new Set([...dirty, ...inflight]);
+  anns = merge(list.map(fromApi), anns, mine);
+  seq = newSeq;
+  if (!mine.size) { undoStack = []; redoStack = []; }
+  const ids = new Set(shown().map(a => a.id));
+  selected = new Set([...selected].filter(id => ids.has(id)));
+  if (editing && !ids.has(editing)) editing = null;
+  drawAnnotations();
+}
 
 function commit(next) {
+  const before = anns;
   undoStack.push(JSON.stringify(anns)); redoStack = [];
-  anns = next; save(); drawAnnotations();
+  anns = next; drawAnnotations(); touch(diffIds(before, anns));
 }
 function step(from, to) {
   if (!from.length) return;
+  const before = anns;
   to.push(JSON.stringify(anns)); anns = JSON.parse(from.pop());
-  selected = new Set(); editing = null; save(); drawAnnotations();
+  selected = new Set(); editing = null; drawAnnotations(); touch(diffIds(before, anns));
 }
 const undo = () => step(undoStack, redoStack), redo = () => step(redoStack, undoStack);
 
@@ -184,7 +237,8 @@ function arrowMarker(c) {
 }
 function shape(a) {
   const [p, q = p] = a.points, x = Math.min(p[0], q[0]), y = Math.min(p[1], q[1]), w = Math.abs(q[0] - p[0]), h = Math.abs(q[1] - p[1]);
-  const attrs = { stroke: a.color, 'stroke-width': a.width, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  // About 3 px on screen at any zoom, so the width need not be stored.
+  const attrs = { stroke: a.color, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
   let el;
   if (a.type === 'pen') { el = document.createElementNS(NS, 'path'); attrs.d = 'M' + a.points.map(pt => pt.join(' ')).join(' L'); }
   else if (a.type === 'arrow') { el = document.createElementNS(NS, 'line'); Object.assign(attrs, { x1: p[0], y1: p[1], x2: q[0], y2: q[1], 'marker-end': arrowMarker(a.color) }); }
@@ -199,19 +253,30 @@ function shape(a) {
       t.textContent = line || ' ';
       el.appendChild(t);
     });
-    Object.assign(attrs, { x: p[0], y: p[1], fill: a.color, stroke: 'none', 'font-size': a.size, 'dominant-baseline': 'central', 'font-family': 'Inter, system-ui, sans-serif' });
+    Object.assign(attrs, { x: p[0], y: p[1], fill: a.color, stroke: 'none', 'font-size': TEXT_SIZE,'dominant-baseline': 'central', 'font-family': 'Inter, system-ui, sans-serif' });
   }
   Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
   el.classList.add('ann');
   el.dataset.ann = a.id;
   if (a.type !== 'text') el.setAttribute('pointer-events', 'visibleStroke');
   if (selected.has(a.id)) el.classList.add('ann-selected');
+  if (a.rev < rev) el.setAttribute('opacity', 0.45);       // drawn on an older revision
   return el;
 }
+// "rev N" above the top-left of a note drawn on an older revision.
+function revLabel(a) {
+  const s = layer().getScreenCTM().a, [x, y] = bounds(a.points), t = document.createElementNS(NS, 'text');
+  Object.entries({ x, y: y - (a.type === 'text' ? 14 : 6) / s, fill: a.color, opacity: 0.7, 'font-size': 11 / s, 'pointer-events': 'none',
+                   'font-family': 'Inter, system-ui, sans-serif' }).forEach(([k, v]) => t.setAttribute(k, v));
+  t.textContent = `rev ${a.rev}`;
+  return t;
+}
 function drawAnnotations() {
+  const sel = [...selected].sort().join();                  // the selection is saved too (Note.selected)
+  if (sel !== lastSel) { lastSel = sel; selDirty = true; schedule(); }
   if (!box.querySelector('.svg-pan-zoom_viewport')) return;
-  const g = layer();
-  const kids = [...anns.map(shape), ...(draft ? [shape(draft)] : [])];
+  const g = layer(), list = shown();
+  const kids = [...list.map(shape), ...list.filter(a => a.rev < rev).map(revLabel), ...(draft ? [shape(draft)] : [])];
   const ea = editing && anns.find(a => a.id === editing);
   if (ea) kids.push(handles(ea));
   g.replaceChildren(...kids);
@@ -247,8 +312,6 @@ function handles(a) {
   });
   return g;
 }
-// Keep strokes about 3 px on screen whatever the zoom when they are drawn.
-const strokeWidth = () => 3 / pz.getSizes().realZoom;
 
 function setTool(t) {
   tool = t;
@@ -259,9 +322,12 @@ function setTool(t) {
 }
 // selected is a Set of note ids; edit mode (handles) only ever applies to one of them.
 function select(id) { selected = new Set(id ? [id] : []); if (id !== editing) editing = null; drawAnnotations(); }
+// Delete is soft: the note keeps its place in the list with `deleted` set to the latest revision.
 function remove() {
-  if (selected.size) { commit(anns.filter(a => !selected.has(a.id))); select(null); }
-  else if (anns.length) commit([]);                         // nothing selected: clear all (Undo brings it back)
+  const ids = selected.size ? selected : new Set(shown().map(a => a.id));   // nothing selected: clear all (Undo brings it back)
+  if (!ids.size) return;
+  commit(anns.map(a => ids.has(a.id) ? { ...a, deleted: rev } : a));
+  select(null);
 }
 
 // Middle mouse button pans, in every tool. Left button never pans (svg-pan-zoom's own panning stays off).
@@ -317,7 +383,7 @@ box.addEventListener('pointermove', e => {
 });
 box.addEventListener('pointerup', e => {
   if (e.button !== 0 || !moving) return;
-  if (moving.moved) { undoStack.push(moving.before); redoStack = []; save(); drawAnnotations(); }
+  if (moving.moved) { undoStack.push(moving.before); redoStack = []; drawAnnotations(); redrawn(moving.group.map(g => g.x.id)); }
   moving = null;
 });
 
@@ -375,9 +441,10 @@ box.addEventListener('pointermove', e => {
 });
 box.addEventListener('pointerup', e => {
   if (e.button !== 0 || !reshaping) return;
-  if (reshaping.moved) { undoStack.push(reshaping.before); redoStack = []; save(); }
+  const { a, moved, before } = reshaping;
   reshaping = null;
   drawAnnotations();
+  if (moved) { undoStack.push(before); redoStack = []; redrawn([a.id]); }
 });
 
 
@@ -386,7 +453,7 @@ box.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (tool === 'text') return openText(e);
   const p = toDiagram(e);
-  draft = { id: uid(), type: tool, color, width: strokeWidth(), points: tool === 'pen' ? [p] : [p, p] };
+  draft = { id: uid(), type: tool, color, points: tool === 'pen' ? [p] : [p, p] };
   box.setPointerCapture(e.pointerId);
 });
 box.addEventListener('pointermove', e => {
@@ -400,25 +467,30 @@ box.addEventListener('pointerup', e => {
   const [p, q = p] = draft.points, size = Math.hypot(q[0] - p[0], q[1] - p[1]) * pz.getSizes().realZoom;
   const keep = draft.type === 'pen' ? draft.points.length > 2 : size > 4;   // ignore accidental clicks
   const done = draft; draft = null;
-  keep ? commit([...anns, done]) : drawAnnotations();
+  if (!keep) return drawAnnotations();
+  commit([...anns, newNote(done)]);
+  redrawn([done.id]);
 });
+// A note as the API stores it (in viewer form); from, pointsTo, covers, nearest, rev and collapsed are set by redrawn().
+const newNote = ({ id, type, color, points }, text = '') =>
+  ({ id, type, color, text, points, from: null, pointsTo: null, covers: [], nearest: null, rev, collapsed: [], created: new Date().toISOString() });
 
 const textInput = document.getElementById('text-input');
 let textAt = null;
 // Text tool: a click starts a new note. Select and move: a double-click on a text note edits it in place.
 function openText(e) {
   closeText(true);                                          // a click while typing saves the open text first
-  showText({ point: toDiagram(e), size: 16 / layer().getScreenCTM().a, color });
+  showText({ point: toDiagram(e), color });
 }
 function editText(a) {
   closeText(true);
   selected = new Set([a.id]); editing = null; drawAnnotations();
   layer().querySelector(`[data-ann="${a.id}"]`).style.visibility = 'hidden';   // the textarea replaces it while editing
-  showText({ id: a.id, point: a.points[0], size: a.size, color: a.color }, a.text);
+  showText({ id: a.id, point: a.points[0], color: a.color }, a.text);
 }
 function showText(at, value = '') {
   textAt = at;
-  const px = at.size * layer().getScreenCTM().a, s = toScreen(at.point);   // diagram units -> screen px
+  const px = TEXT_SIZE * layer().getScreenCTM().a, s = toScreen(at.point);   // diagram units -> screen px
   at.lh = px * 1.25;
   Object.assign(textInput.style, { left: s.x + 'px', top: s.y - at.lh / 2 + 'px', color: at.color, fontSize: px + 'px', lineHeight: at.lh + 'px' });
   textInput.value = value;
@@ -436,11 +508,16 @@ function closeText(keep) {
   if (textInput.hidden) return;
   const text = textInput.value.trim(), at = textAt;
   textInput.hidden = true;
-  if (!at.id) return keep && text && commit([...anns, { id: uid(), type: 'text', color: at.color, size: at.size, text, points: [at.point] }]);
+  if (!at.id) {
+    if (!keep || !text) return;
+    const id = uid();
+    commit([...anns, newNote({ id, type: 'text', color: at.color, points: [at.point] }, text)]);
+    return redrawn([id]);
+  }
   const old = anns.find(x => x.id === at.id);
-  if (!keep || text === old.text) drawAnnotations();        // redraw shows the hidden original again
-  else if (!text) commit(anns.filter(x => x.id !== at.id)); // emptied: delete the note
-  else commit(anns.map(x => x.id === at.id ? { ...x, text } : x));
+  if (!old || !keep || text === old.text) drawAnnotations();   // redraw shows the hidden original again
+  else if (!text) commit(anns.map(x => x.id === at.id ? { ...x, deleted: rev } : x));   // emptied: delete the note
+  else { commit(anns.map(x => x.id === at.id ? { ...x, text } : x)); redrawn([at.id]); }
 }
 textInput.addEventListener('keydown', e => {
   e.stopPropagation();                                      // typed digits and letters are text, not shortcuts
@@ -472,52 +549,45 @@ document.querySelectorAll('#tools button, #menu button').forEach(b => {
   b.addEventListener('mousedown', e => e.preventDefault());
 });
 
-// For the agent: plain-language description of every annotation and the diagram elements it touches.
-// Read it in the browser pane with: window.annotations()
-window.annotations = () => {
-  const svg = box.querySelector('svg');
-  if (!svg) return [];                                      // nothing rendered (see the error line)
+// Fill in what notes `ids` touch (from, pointsTo, covers, nearest) from the diagram as drawn now, so the agent can read
+// them with no tab open; the note then belongs to this revision and these collapsed containers. Called on draw and edit.
+function redrawn(ids) {
+  const svg = box.querySelector('svg'), list = anns.filter(a => ids.includes(a.id));
+  if (!svg || !list.length) return;
   // source id by label, e.g. ok["Accurate?"] -> "Accurate?" => "ok", a1(Compile) or b1{Approved?} alike (containers included);
-  // a flowchart node's element id ("<svg id>-flowchart-a1-1") is the fallback when a label is not found.
-  const ids = new Map([...src.matchAll(/([\w-]+)\s*[[({>]+\s*"?([^"\])}\n]*?)"?\s*[\])}]+/g)].map(m => [m[2], m[1]]));
+  // a flowchart node's element id ("<svg id>-flowchart-a1-1") is the fallback when a label is not found, then the SVG element id.
+  const srcIds = new Map([...src.matchAll(/([\w-]+)\s*[[({>]+\s*"?([^"\])}\n]*?)"?\s*[\])}]+/g)].map(m => [m[2], m[1]]));
   // sequence diagrams: participant U as User -> "User" => "U"
-  src.matchAll(/^\s*(?:participant|actor)\s+([\w-]+)\s+as\s+(.+?)\s*$/gm).forEach(m => ids.set(m[2], m[1]));
+  src.matchAll(/^\s*(?:participant|actor)\s+([\w-]+)\s+as\s+(.+?)\s*$/gm).forEach(m => srcIds.set(m[2], m[1]));
   // Types without .node elements (sequence, gantt, ...): every text label is a target.
   const els = svg.querySelectorAll('.node, .cluster');
-  if (!els.length) return describe([...svg.querySelectorAll('text')].filter(el => el.textContent.trim() && !el.closest('#ann-layer')).map(el => {
-    const r = el.getBoundingClientRect(), label = el.textContent.trim();
-    return { label, id: ids.get(label), kind: 'label', r, area: r.width * r.height };
-  }));
-  return describe([...els].map(el => {
-    const isCluster = el.classList.contains('cluster');
-    const r = el.getBoundingClientRect();
-    const label = el.querySelector('.nodeLabel')?.textContent.trim() ?? '';
-    const id = ids.get(label) ?? el.id.match(/-flowchart-(.+)-\d+$/)?.[1];
-    const kind = isCluster || flowIds.has(id) ? 'container' : 'node';
-    return { label, id, kind, r, area: r.width * r.height };
-  }));
-};
-function describe(targets) {
+  const targets = els.length
+    ? [...els].map(el => {
+        const label = el.querySelector('.nodeLabel')?.textContent.trim() ?? '';
+        const id = srcIds.get(label) ?? el.id.match(/-flowchart-(.+)-\d+$/)?.[1] ?? el.id;
+        return { kind: el.classList.contains('cluster') || flowIds.has(id) ? 'container' : 'node', id, label, r: el.getBoundingClientRect() };
+      })
+    : [...svg.querySelectorAll('text')].filter(el => el.textContent.trim() && !el.closest('#ann-layer')).map(el => {
+        const label = el.textContent.trim();
+        return { kind: 'node', id: srcIds.get(label) ?? el.id, label, r: el.getBoundingClientRect() };
+      });
+  const mid = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
   const inside = (pt, r) => pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom;
-  const at = pt => targets.filter(t => inside(pt, t.r)).sort((a, b) => a.area - b.area)[0];
-  const nearest = pt => targets.filter(t => t.kind !== 'container').map(t => ({ t, d: Math.hypot(pt.x - (t.r.left + t.r.width / 2), pt.y - (t.r.top + t.r.height / 2)) })).sort((a, b) => a.d - b.d)[0]?.t;
-  const name = t => t && `${t.kind} "${t.label}"${t.id ? ` (id: ${t.id})` : ''}`;
-  return anns.map(a => {
-    const r = layer().querySelector(`[data-ann="${a.id}"]`).getBoundingClientRect();
-    const center = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    const out = { id: a.id, type: a.type, color: COLORS[a.color] || a.color, selected: selected.has(a.id) };
-    if (a.type === 'text') out.text = a.text;
-    if (a.type === 'arrow') {
-      const [s, e] = a.points.map(toScreen);
-      out.from = name(at(s)) || 'empty space'; out.pointsTo = name(at(e)) || `empty space near ${name(nearest(e))}`;
-    } else {
-      out.covers = targets.filter(t => t.r.left < r.right && t.r.right > r.left && t.r.top < r.bottom && t.r.bottom > r.top).map(name);
-      out.nearest = name(nearest(center));
-    }
-    out.containersCollapsed = [...collapsed];
-    return out;
+  const ref = t => t ? { kind: t.kind, id: t.id, label: t.label } : null;
+  const at = pt => ref(targets.filter(t => inside(pt, t.r)).sort((a, b) => a.r.width * a.r.height - b.r.width * b.r.height)[0]);
+  const nearest = pt => ref(targets.filter(t => t.kind !== 'container')
+    .map(t => ({ t, d: Math.hypot(pt.x - mid(t.r).x, pt.y - mid(t.r).y) })).sort((a, b) => a.d - b.d)[0]?.t);
+  list.forEach(a => {
+    const el = layer().querySelector(`[data-ann="${a.id}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    Object.assign(a, { rev, collapsed: [...collapsed], nearest: nearest(mid(r)), from: null, pointsTo: null, covers: [] });
+    if (a.type === 'arrow') [a.from, a.pointsTo] = a.points.map(p => at(toScreen(p)));
+    else if (a.type !== 'text') a.covers = targets.filter(t => inside(mid(t.r), r)).map(ref);
   });
-};
+  drawAnnotations();                                        // a note moved onto the latest revision loses its fading
+  touch(ids);
+}
 
 // A click toggles a container or selects an annotation; a drag (pan) does neither.
 let down;
@@ -560,7 +630,7 @@ box.addEventListener('contextmenu', e => {
 });
 document.getElementById('fit').onclick = () => { fit(); closeMenu(); };
 document.getElementById('actual').onclick = () => { actual(); closeMenu(); };
-document.getElementById('reload').onclick = () => location.reload();   // F5 does the same natively; notes stay in localStorage
+document.getElementById('reload').onclick = () => location.reload();   // F5 does the same natively; notes are on the daemon
 // Layout changes a lot when every container toggles, so fit the result instead of keeping the old view.
 const setAll = async on => { if (!flowIds.size) return; closeMenu(); flowIds.forEach(id => on ? collapsed.add(id) : collapsed.delete(id)); await render(); fit(); };
 document.getElementById('collapse-all').onclick = () => setAll(true);
@@ -607,6 +677,7 @@ else {
     if (d) {
       document.title = d.draft.title;
       setSource(d.source, d.draft.rev);
+      applyNotes(d.notes.seq, d.notes.notes);
       // A hidden browser pane has a 0x0 window, where svg-pan-zoom fails: wait until the page gets a size.
       while (!box.clientWidth || !box.clientHeight) await new Promise(r => addEventListener('resize', r, { once: true }));
       $('tools').hidden = false;
