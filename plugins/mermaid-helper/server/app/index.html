@@ -30,7 +30,10 @@
   .resizer { position: absolute; z-index: 1; top: 0; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; }
   #left-panel .resizer { right: -3px; }
   #right-panel .resizer { left: -3px; }
-  .resizer:hover, .resizer:focus-visible, .resizer.dragging { background: var(--accent); opacity: .5; outline: none; }
+  .resizer:focus-visible { outline: none; }
+  /* 6px to grab, a 2px line to see */
+  .resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; }
+  .resizer:hover::after, .resizer:focus-visible::after, .resizer.dragging::after { background: var(--accent); }
   #diagram { position: absolute; inset: 0; cursor: default; }
   #diagram.panning, #diagram.panning * { cursor: grabbing !important; }
   #marquee { position: fixed; z-index: 4; pointer-events: none; border: 1px dashed var(--accent); background: rgba(129, 140, 248, .12); }
