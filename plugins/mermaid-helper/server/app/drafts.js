@@ -7,17 +7,20 @@ export const folderName = path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? 
 // Pinned first, then most recently changed (the daemon's order, kept here too after a client-side filter).
 export const byPinThenChanged = (a, b) => (b.pinned - a.pinned) || b.changed.localeCompare(a.changed);
 
-// [{ project, drafts }] for the rows to show: archived only when asked, title containing `query` (any case).
-// Groups are ordered by their most recently changed draft.
+// [{ key, project, drafts }] for the rows to show, titles containing `query` (any case).
+// Default view: drafts not archived; pinned ones of every project in one group first (key '', project null),
+// the rest one group per project (key = project path). archived: only archived drafts, by project, pins not split out.
+// Project groups are ordered by their most recently changed draft.
 export function groupDrafts(drafts, { query = '', archived = false } = {}) {
   const q = query.trim().toLowerCase(), groups = new Map();
-  drafts.filter(d => (archived || !d.archived) && d.title.toLowerCase().includes(q)).forEach(d => {
-    if (!groups.has(d.project)) groups.set(d.project, []);
-    groups.get(d.project).push(d);
+  drafts.filter(d => !!d.archived === archived && d.title.toLowerCase().includes(q)).forEach(d => {
+    const key = !archived && d.pinned ? '' : d.project;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(d);
   });
   const newest = list => list.reduce((m, d) => d.changed > m ? d.changed : m, '');
-  return [...groups].map(([project, list]) => ({ project, drafts: list.sort(byPinThenChanged) }))
-    .sort((a, b) => newest(b.drafts).localeCompare(newest(a.drafts)));
+  return [...groups].map(([key, list]) => ({ key, project: key || null, drafts: list.sort(byPinThenChanged) }))
+    .sort((a, b) => (!b.key - !a.key) || newest(b.drafts).localeCompare(newest(a.drafts)));
 }
 
 // File name for an exported SVG: the title without characters Windows or macOS refuse.
@@ -38,7 +41,9 @@ const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">$
 // svgFor(draft) resolves to the SVG text to export. status(text) shows a message in the viewer's status chip.
 export function mountPanel({ openId, open, svgFor, status }) {
   const $ = id => document.getElementById(id), panel = $('left-panel'), list = $('drafts-list');
-  let drafts = [], renaming = null, pendingDelete = null, menuFor = null;
+  let drafts = [], renaming = null, pendingDelete = null, menuFor = null, archivedView = false;
+  let folded = new Set();                                   // keys of collapsed groups, kept per browser
+  try { folded = new Set(JSON.parse(localStorage.getItem('mh-groups') || '[]')); } catch {}
   const narrow = matchMedia('(max-width: 700px)');
   let stored = null;
   try { stored = localStorage.getItem('mh-panel'); } catch {}
@@ -68,7 +73,22 @@ export function mountPanel({ openId, open, svgFor, status }) {
     open(a.dataset.id, a.querySelector('.title').textContent);
   });
   $('drafts-search').oninput = draw;
-  $('drafts-archived').onchange = draw;
+  // Active / Archived view switch.
+  document.querySelectorAll('#drafts-view button').forEach(b => b.onclick = () => {
+    archivedView = b.dataset.view === 'archived';
+    document.querySelectorAll('#drafts-view button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    draw();
+  });
+  // A group header folds its group.
+  list.addEventListener('click', e => {
+    const h = e.target.closest('button.project');
+    if (!h) return;
+    const key = h.dataset.group;
+    folded.has(key) ? folded.delete(key) : folded.add(key);
+    try { localStorage.setItem('mh-groups', JSON.stringify([...folded])); } catch {}
+    draw();
+    list.querySelector(`button.project[data-group="${CSS.escape(key)}"]`)?.focus();
+  });
 
   const patch = (d, body) => fetch(`/api/drafts/${d.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     .then(async res => { if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `HTTP ${res.status}`); })
@@ -108,7 +128,7 @@ export function mountPanel({ openId, open, svgFor, status }) {
     if (d.id === openId) a.setAttribute('aria-current', 'page');
     const title = document.createElement('span');
     title.className = 'title'; title.textContent = d.title;
-    a.append(...(d.pinned ? [Object.assign(document.createElement('span'), { className: 'pin-mark', innerHTML: icon('pin'), title: 'Pinned' })] : []), title);
+    a.append(title);
     if (d.notes) a.append(Object.assign(document.createElement('span'), { className: 'badge', textContent: d.notes, title: `${d.notes} note${d.notes > 1 ? 's' : ''}` }));
     const acts = document.createElement('span');
     acts.className = 'acts';
@@ -161,21 +181,27 @@ export function mountPanel({ openId, open, svgFor, status }) {
   });
 
   function draw() {
-    const groups = groupDrafts(drafts, { query: $('drafts-search').value, archived: $('drafts-archived').checked });
-    const focused = document.activeElement?.closest?.('#drafts-list li') && document.activeElement;
+    const query = $('drafts-search').value, groups = groupDrafts(drafts, { query, archived: archivedView });
+    const focused = document.activeElement?.closest?.('#drafts-list .draft') && document.activeElement;
     const keep = focused && [focused.closest('li').querySelector('a')?.dataset.id, focused.ariaLabel];
-    list.replaceChildren(...groups.map(({ project, drafts: ds }) => {
+    list.replaceChildren(...groups.map(({ key, project, drafts: ds }) => {
       const g = document.createElement('li');
       g.className = 'group';
-      const h = document.createElement('div');
-      h.className = 'project'; h.textContent = folderName(project); h.title = project;
+      const open = !folded.has(key) || !!query.trim();      // a search shows every match
+      const h = document.createElement('button');
+      h.type = 'button'; h.className = 'project'; h.dataset.group = key; h.setAttribute('aria-expanded', open);
+      h.innerHTML = '<svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6l-6 6"/></svg>';
+      h.append(Object.assign(document.createElement('span'), { textContent: project ? folderName(project) : 'Pinned' }),
+               Object.assign(document.createElement('span'), { className: 'count', textContent: ds.length }));
+      h.title = project ?? 'Pinned drafts of every project';
       const ul = document.createElement('ul');
+      ul.hidden = !open;
       ul.append(...ds.map(row));
       g.append(h, ul);
       return g;
     }));
     $('drafts-empty').hidden = groups.length > 0;
-    $('drafts-empty').textContent = drafts.length ? 'No drafts match.' : 'No drafts yet.';
+    $('drafts-empty').textContent = query.trim() ? 'No drafts match.' : archivedView ? 'No archived drafts.' : 'No drafts yet.';
     if (keep) {                                             // a live redraw keeps keyboard focus on the same control
       const a = list.querySelector(`a[data-id="${keep[0]}"]`);
       (a?.closest('li').querySelector(`button[aria-label="${keep[1]}"]`) ?? a)?.focus();

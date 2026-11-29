@@ -104,20 +104,24 @@
   #left-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   #drafts-body { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; padding: 8px; }
   #drafts-search, .rename { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
-  .show-archived { font-size: 12px; opacity: .75; display: flex; gap: 6px; align-items: center; }
+  #drafts-view { display: flex; padding: 2px; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
+  #drafts-view button { flex: 1; padding: 4px 8px; font-size: 12px; border-radius: 5px; opacity: .7; }
+  #drafts-view button[aria-pressed="true"] { background: var(--active); color: var(--accent); opacity: 1; }
   #drafts-list, #drafts-list ul { list-style: none; margin: 0; padding: 0; }
   #drafts-list { overflow-y: auto; flex: 1; }
-  #drafts-list .project { padding: 10px 6px 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .55;
-                          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #drafts-list .project { width: 100%; display: flex !important; align-items: center; gap: 4px; margin-top: 6px; padding: 4px 6px;
+                          font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+  #drafts-list .project > span:first-of-type { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .6; }
+  #drafts-list .project .count { opacity: .45; letter-spacing: 0; }
+  #drafts-list .project .chev { width: 13px; height: 13px; opacity: .6; transition: transform .15s; }
+  #drafts-list .project[aria-expanded="true"] .chev { transform: rotate(90deg); }
   .draft { position: relative; display: flex; align-items: center; border-radius: 6px; }
   .draft:hover, .draft:focus-within { background: var(--hover); }
   .draft a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px; color: inherit; text-decoration: none; border-radius: 6px; }
   .draft a[aria-current] { background: var(--active); }
   .draft a[aria-current] .title { color: var(--accent); }
-  .draft.archived a { opacity: .55; }
   .draft .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .draft .badge { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--line); }
-  .draft .pin-mark .icon { width: 13px; height: 13px; opacity: .7; }
   .draft .rename { flex: 1; margin: 2px 0; }
   /* Row actions appear on hover or keyboard focus, over the notes badge. */
   .acts { display: none; position: absolute; right: 2px; background: var(--hover); border-radius: 6px; }
@@ -174,7 +178,10 @@
     </div>
     <div id="drafts-body">
       <input id="drafts-search" type="search" placeholder="Search titles" aria-label="Search drafts by title">
-      <label class="show-archived"><input id="drafts-archived" type="checkbox"> Show archived</label>
+      <div id="drafts-view" role="group" aria-label="Which drafts to show">
+        <button type="button" data-view="active" aria-pressed="true">Active</button>
+        <button type="button" data-view="archived" aria-pressed="false">Archived</button>
+      </div>
       <ul id="drafts-list"></ul>
       <p id="drafts-empty" hidden></p>
     </div>
