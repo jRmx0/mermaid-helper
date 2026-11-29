@@ -34,9 +34,9 @@ const ICONS = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
-// openId: the draft shown in this tab (null on /). svgFor(draft) resolves to the SVG text to export.
-// status(text) shows a message in the viewer's status chip.
-export function mountPanel({ openId, svgFor, status }) {
+// openId: the draft shown in this tab (null on /); setCurrent(id) when it changes. open(id) shows a draft in this tab.
+// svgFor(draft) resolves to the SVG text to export. status(text) shows a message in the viewer's status chip.
+export function mountPanel({ openId, open, svgFor, status }) {
   const $ = id => document.getElementById(id), panel = $('left-panel'), list = $('drafts-list');
   let drafts = [], renaming = null, pendingDelete = null, menuFor = null;
   const narrow = matchMedia('(max-width: 700px)');
@@ -60,6 +60,13 @@ export function mountPanel({ openId, svgFor, status }) {
   };
   // Typing in the panel is text, not the viewer's shortcut keys (Backspace would delete notes).
   panel.addEventListener('keydown', e => { if (e.target.matches('input')) e.stopPropagation(); });
+  // A plain click opens the draft in place; Ctrl/Cmd/Shift/middle click keep the link's own new-tab behaviour.
+  list.addEventListener('click', e => {
+    const a = e.target.closest('a[data-id]');
+    if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    open(a.dataset.id);
+  });
   $('drafts-search').oninput = draw;
   $('drafts-archived').onchange = draw;
 
@@ -201,6 +208,7 @@ export function mountPanel({ openId, svgFor, status }) {
   };
 
   return {
+    setCurrent(id) { openId = id; draw(); },
     // A full list from the daemon (drafts event or load).
     update(next) {
       drafts = next;

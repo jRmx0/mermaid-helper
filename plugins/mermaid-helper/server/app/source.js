@@ -60,7 +60,7 @@ function loadShiki() {
   }));
 }
 
-// draftId: the draft shown in this tab. show(rev, source) on every revision change; error(rev, line) after each render.
+// draftId(): the draft shown in this tab now; reset() when another one opens. show(rev, source) on every revision change; error(rev, line) after each render.
 export function mountSource({ draftId }) {
   const $ = id => document.getElementById(id), panel = $('right-panel'), code = $('source-code'), note = $('source-note');
   const prev = new Map();                                   // rev -> source, for the diff
@@ -111,7 +111,8 @@ export function mountSource({ draftId }) {
   const scrollToError = () => code.querySelector('.err')?.scrollIntoView({ block: 'center' });
 
   async function loadPrev(n) {
-    const res = await fetch(`/api/drafts/${draftId}/revisions/${n}`, { cache: 'no-store' }).catch(() => null);
+    const id = draftId(), res = await fetch(`/api/drafts/${id}/revisions/${n}`, { cache: 'no-store' }).catch(() => null);
+    if (id !== draftId()) return;                           // another draft opened meanwhile
     if (!res?.ok) { diff = false; note.textContent = `Cannot load rev ${n} for the diff.`; note.hidden = false; return draw(); }
     prev.set(n, (await res.json()).source);
     if (n === rev - 1) draw();
@@ -154,5 +155,6 @@ export function mountSource({ draftId }) {
       draw();
     },
     hide() { panel.hidden = $('source-toggle').hidden = true; },
+    reset() { prev.clear(); rev = 0; source = ''; errLine = null; note.hidden = true; code.replaceChildren(); },
   };
 }
