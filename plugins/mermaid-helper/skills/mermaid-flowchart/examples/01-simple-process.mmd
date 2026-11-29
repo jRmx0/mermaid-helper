@@ -1,0 +1,21 @@
+---
+config:
+  theme: redux-dark-color
+  look: neo
+  layout: elk
+---
+flowchart TD
+  start([Order received])
+  stock{In stock?}
+  pick[Pick and pack]
+  backorder[Create backorder]
+  db[(Orders DB)]
+  label@{ shape: doc, label: "Shipping label" }
+  done([Order shipped])
+
+  start --> stock
+  stock -- yes --> pick
+  stock -- no --> backorder
+  backorder -.-> db
+  pick --> label --> done
+  pick -.-> db

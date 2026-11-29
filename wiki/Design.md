@@ -145,6 +145,7 @@ plugins/mermaid-helper/
   .mcp.json                       the adapter, via ${CLAUDE_PLUGIN_ROOT}
   skills/mermaid-viewer/
   skills/mermaid-agentflow/
+  skills/mermaid-flowchart/
   server/                         daemon, adapter, viewer app
 README.md  CLAUDE.md  wiki/
 ```
