@@ -1,22 +1,36 @@
 ---
 name: mermaid-viewer
-description: Show any Mermaid diagram to the user in a local viewer in the built-in browser pane, where the user can zoom, pan, collapse containers and draw notes, and the agent can read those notes back. Use this every time you are about to show, draw, draft, sketch or revise a diagram of any kind (flowchart, sequence, agentflow, class, state, ER, architecture, process or "draw me a picture of X"), even if the user does not say Mermaid or viewer. A diagram-type skill such as mermaid-agentflow gives the drawing rules and hands off to this skill for display. Never use an Artifact for a diagram.
+description: Use every time you are about to show, draw, draft, sketch or revise a diagram of any kind (flowchart, sequence, agentflow, class, state, ER, architecture, process, or "draw me a picture of X"), even if the user does not say Mermaid, also when the user says they added notes to a diagram or asks about an earlier draft. Diagrams are drafted with the mermaid-helper draft_* tools and the user opens the link in their own browser. Never use an Artifact, an inline widget or any browser tool for a diagram.
 ---
 
 # Mermaid viewer
 
-The viewer is a drafting tool. You write a draft as a `.mmd` file, the user looks at it and adds notes, you change the draft, and at the end you give the final Mermaid source for a document.
+A diagram is a draft kept by the mermaid-helper daemon. You save the full Mermaid source with the `draft_*` tools, the user opens the draft's link in their own browser, looks at it and draws notes on it, you read the notes and save a new revision, and at the end you hand off the final source.
 
-The browser tools (`mcp__Claude_Browser__*`) exist only in the main session. A subagent cannot open or read the viewer. If you are a subagent, write the `.mmd` file and return its path, and the main session shows it.
+You never open the link and never use browser tools (`mcp__Claude_Browser__*`, `mcp__claude-in-chrome__*`, computer use) or an Artifact for a diagram. The tools are all you need, so a subagent can draft diagrams the same way.
 
-This folder holds `viewer.html` and `serve.py`. Below, `<skill dir>` is this folder.
+## Tools
 
-## 1. Write the draft
+All seven tools have the prefix `mcp__plugin_mermaid-helper_drafts__`. If they are listed as deferred tools, load all of them first with one `ToolSearch` call:
 
-1. Use one fixed drafts folder: the system temp folder plus `mermaid-drafts`, for example `C:\Users\<you>\AppData\Local\Temp\mermaid-drafts`. Get the temp folder with `python -c "import tempfile; print(tempfile.gettempdir())"`. Never put drafts in the project.
-2. Give each draft a unique name: a short topic slug and a timestamp, for example `order-flow-20261125-1430.mmd`. Notes are stored per file name, so two drafts never share notes.
-3. If a `mermaid-<type>` skill exists for the diagram type (for example `mermaid-agentflow`), load it for the drawing rules. If none exists, read the Mermaid docs with Context7, library `/mermaid-js/mermaid`, version 12.3.0.
-4. Start every draft with this frontmatter:
+```
+select:mcp__plugin_mermaid-helper_drafts__draft_insert,mcp__plugin_mermaid-helper_drafts__draft_modify,mcp__plugin_mermaid-helper_drafts__draft_get_notes,mcp__plugin_mermaid-helper_drafts__draft_get_revision,mcp__plugin_mermaid-helper_drafts__draft_find,mcp__plugin_mermaid-helper_drafts__draft_get_url,mcp__plugin_mermaid-helper_drafts__draft_delete
+```
+
+| Tool | Use it to |
+|---|---|
+| `draft_insert` | create a new draft (`source`, `title`); returns `id`, `link`, `rev`, `render` |
+| `draft_modify` | save a new revision: the whole `source`, never a diff; returns `rev`, `render` |
+| `draft_get_notes` | read the user's notes and the latest `render` |
+| `draft_get_revision` | read the source of one revision (`id`, `rev`) |
+| `draft_find` | list this project's drafts (`all: true` for every project and archived ones) |
+| `draft_get_url` | get a draft's `link` again |
+| `draft_delete` | delete a draft for good, only when the user asks for that draft to be deleted |
+
+## 1. Write the source
+
+1. If a `mermaid-<type>` skill exists for the diagram type (for example `mermaid-agentflow`), load it for the drawing rules. Otherwise read the Mermaid docs with Context7, library `/mermaid-js/mermaid`, version 12.3.0.
+2. Start every diagram with this frontmatter:
 
    ```
    ---
@@ -27,59 +41,56 @@ This folder holds `viewer.html` and `serve.py`. Below, `<skill dir>` is this fol
    ---
    ```
 
-   Use `theme: redux-color` only if the user asks for a light diagram. The style lives in the diagram itself because the source travels into the final document, and other renderers ignore the viewer's settings.
+   Use `theme: redux-color` only if the user asks for a light diagram. The style lives in the source because the source travels into the final document.
 
-## 2. Show it
+## 2. Insert and give the link
 
-1. Start the server in the background with the Bash tool (`run_in_background: true`):
+1. Call `draft_insert` with the source and a short `title` (for example "Login flow").
+2. Give the user the `link` once and ask them to open it in their browser. Do not open it yourself.
+3. Read `render`:
+   - `ok`: the diagram rendered in an open viewer tab.
+   - `error`: `message` and `line` (1-based, frontmatter included). Fix the source and call `draft_modify`.
+   - `no_tab`: no viewer tab is open, so the source is not checked yet. Say so; it is checked when they open the link.
+   - `timeout`: a tab is open but did not answer. Call `draft_get_notes` later to get the result.
 
-   ```
-   python "<skill dir>/serve.py" --dir "<drafts folder>"
-   ```
+## 3. Revise from notes
 
-   It prints `Serving <folder> at http://localhost:4178/viewer.html?file=<name>.mmd`. If it says that port 4178 is in use, a server probably already runs. Make sure that `curl -s http://localhost:4178/<name>.mmd` returns your draft, and then reuse that server. Keep port 4178 if you can: notes are stored in the browser per origin (host and port), so a new port shows no old notes.
-2. Open `http://localhost:4178/viewer.html?file=<name>.mmd` in the built-in browser pane, with `mcp__Claude_Browser__preview_start` and `url`, or with `mcp__Claude_Browser__navigate` if the pane is already open. Use `localhost`, not `127.0.0.1`: they are separate origins, so notes saved under one do not show under the other.
-3. Wait about 3 seconds, then read the error line with `mcp__Claude_Browser__javascript_tool`:
+When the user says they added notes, or asks for a change:
 
-   ```js
-   await new Promise(r => setTimeout(r, 3000));
-   const e = document.getElementById('error'); e.hidden ? 'ok' : e.textContent
-   ```
+1. Call `draft_get_notes`. Also check its `render` and fix an `error` first.
+2. Apply each note to the source by element id (see "Reading notes"), not by position on the screen.
+3. Call `draft_modify` with the whole new source. Do not give the link again: the open tab redraws by itself. Read `render` as above.
 
-   If it returns an error (file not found, or a Mermaid parse error with the line), fix the draft and reload.
-4. Take one screenshot with `mcp__Claude_Browser__computer` to make sure that the diagram looks right. If `mcp__Claude_Browser__tabs_context` says the pane is hidden, the page has no size and the viewer waits. Ask the user to show the pane, or set a size with `mcp__Claude_Browser__resize_window` (for example 1280 x 800) and reload.
-5. Tell the user that the diagram is open in the browser pane.
+Notes carry forward: a note stays on every later revision until the user deletes it. A note whose `rev` is lower than the revision you last saved predates your last change and may be done already; act on notes drawn on your latest revision first, and ask if an old one is unclear. Never ask the user to delete notes for you.
 
-Never publish an Artifact for a diagram.
+## 4. Earlier drafts and revisions
 
-## 3. Iterate
+- To resume a draft the user mentions, call `draft_find` and match the `title`; then `draft_get_revision` with the latest `rev` before you edit it, and `draft_get_url` if they need the link.
+- When the user refers to an older version ("as it was before", "rev 3"), read it with `draft_get_revision`.
+- Drafts are permanent. Call `draft_delete` only when the user asks to delete that draft.
 
-To change the diagram, edit the `.mmd` file and reload the page (`location.reload()` with `javascript_tool`, or ask the user to press F5). The server sends no cache headers, so the reload shows the new file. Notes stay after a reload.
+## 5. Hand off
 
-When the user says that they added notes, run `window.annotations()` in the pane with `javascript_tool`. It returns one object per note:
+When the user approves the diagram, give the final source, with its frontmatter, in a fenced `mermaid` block for the document.
+
+## Reading notes
+
+Each note from `draft_get_notes` has:
 
 | Field | Meaning |
 |---|---|
 | `type` | `pen`, `arrow`, `rect`, `ellipse` or `text` |
-| `color` | `red`, `yellow`, `green`, `blue` or `white` |
-| `text` | the words of a text note |
-| `from`, `pointsTo` | for an arrow: what its start and its tip touch |
-| `covers` | for other shapes: every node or container that the shape overlaps |
-| `nearest` | for other shapes: the node closest to the shape's center |
-| `selected` | true if the user selected the note, often to say "this one" |
-| `containersCollapsed` | the containers that are collapsed in the view |
+| `color` | `red`, `yellow`, `green`, `blue` or `white`; the user may say "the red note" |
+| `text` | the words of a text note, or a label on a shape; may be empty |
+| `from`, `pointsTo` | arrow only: the element at its tail and at its head |
+| `covers` | pen, rect, ellipse: the elements inside the shape |
+| `nearest` | the element closest to the note |
+| `selected` | the user had it selected, often meaning "this one" |
+| `rev` | the revision it was drawn on |
+| `collapsed` | ids of the containers that were collapsed when it was drawn |
 
-A touched element reads like `node "Check the claims" (id: check)` or `container "Build stage" (id: build)`. The `id` is the id in the `.mmd` source. Apply each note to the source by that id, not by its position on screen. In a diagram without nodes (for example a sequence diagram) the targets are text labels, such as `label "Agent" (id: A)`. If a note touches nothing, read its `text` and its `nearest` element together.
+An element is `{ kind, id, label }`: `kind` is `node`, `container` or `edge`; `id` is the id in the source (an edge is `<from>-><to>`); `label` is its text. If a note touches nothing, read its `text` together with its `nearest` element.
 
-## 4. Hand off
+## Viewer for the user
 
-When the user approves the diagram, give the final Mermaid source, with its frontmatter, in a fenced `mermaid` block for the document.
-
-## Viewer controls (for the user)
-
-- Mouse wheel: zoom. Middle mouse button or arrow keys: pan. The left button never pans.
-- Right-click menu: Fit to window `1`, Actual size `2`, Reload `F5`, Collapse all `3`, Expand all `4`. The Containers group shows only for Agentflow `flow` containers and flowchart `subgraph`s.
-- Click a container title to collapse or expand it.
-- Bottom toolbar: Select and move `V`, Pen `P`, Arrow `A`, Rectangle `R`, Ellipse `O`, Text `T`, color, Undo `Ctrl+Z`, Redo `Ctrl+Y`, Delete (`Del`, clears all if nothing is selected).
-- Select: drag a box on empty space, or Shift+click to add. Drag to move the selection.
-- Double-click a note to edit it: drag the handles to reshape, or type to change text. Shift+Enter adds a line.
+If the user asks what they can do in the viewer: zoom, pan and collapse containers; draw notes with the note tools (pen, arrow, rectangle, ellipse, text) in named colors; step through revisions and restore an old one; use the drafts side panel to find, pin, archive, rename, delete or export drafts; and read or copy the source, with a diff against the previous revision, in the source panel. Pin, archive, rename and restore are theirs alone: the tools cannot do them.
