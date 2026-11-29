@@ -4,6 +4,7 @@ import { errorResult } from './lines.js';
 import { COLORS, TEXT_SIZE, shownOn, toApi, fromApi, diffIds, merge } from './notes.js';
 import { addRev, revText } from './revisions.js';
 import { mountPanel } from './drafts.js';
+import { mountSource } from './source.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const ELK = 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@1.0.2/dist/mermaid-layout-elk.esm.min.mjs';
@@ -40,6 +41,7 @@ let src = '', rev = 0, flows = new Map(), flowIds = new Set(), pz;
 const collapsed = new Set();
 function setSource(s, r) {
   src = s; rev = r;
+  sourcePanel.show(r, s);
   flows = new Map([...src.matchAll(/^\s*(?:flow|subgraph)\s+([\w-]+)\s*(?:\[\s*"?([^"\]]*?)"?\s*\])?\s*$/gm)].map(m => [m[2] ?? m[1], m[1]]));
   flowIds = new Set(flows.values());
   collapsed.forEach(id => flowIds.has(id) || collapsed.delete(id));   // a container the new revision dropped
@@ -53,10 +55,12 @@ async function render(focus) {
   try { ({ svg } = await mermaidRender(code)); lastSvg = svg; }
   catch (e) {                                                   // keep the last good diagram on screen under the error
     const { message, line } = errorResult(src, e);
+    sourcePanel.error(rev, line);
     showError(`Render failed${line ? ` at line ${line}` : ''} (rev ${rev}):\n${message}`);
     return;
   }
   showError('');
+  sourcePanel.error(rev, null);
   const keep = pz && { zoom: pz.getSizes().realZoom, pan: pz.getPan() };
   pz?.destroy();
   box.innerHTML = svg;
@@ -88,6 +92,9 @@ const panel = mountPanel({
     return (await mermaidRender((await res.json()).source)).svg;
   },
 });
+
+// ---------- Source panel ----------
+const sourcePanel = mountSource({ draftId });
 
 // ---------- Revisions ----------
 // rev is the revision on screen, latest the newest one. Older revisions are read-only (ro): no note edits, no selection.
@@ -179,7 +186,7 @@ function connect() {
     if (!draftId || gone || !rev) return;
     const d = all.find(x => x.id === draftId);
     if (d) document.title = d.title;
-    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = true; pz = null; }
+    else { gone = true; showMessage('This draft was deleted.'); box.replaceChildren(); $('tools').hidden = $('revbar').hidden = true; sourcePanel.hide(); pz = null; }
   });
   es.onerror = () => {
     showStatus('Daemon not reachable, reconnecting…');
