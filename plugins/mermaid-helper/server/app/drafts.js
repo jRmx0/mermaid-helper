@@ -20,16 +20,6 @@ export function groupDrafts(drafts, { query = '', archived = false } = {}) {
     .sort((a, b) => newest(b.drafts).localeCompare(newest(a.drafts)));
 }
 
-// "just now", "5 min", "3 h", "2 d", then the local date.
-export function ago(iso, now = Date.now(), locale) {
-  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d`;
-  return new Date(iso).toLocaleDateString(locale, { dateStyle: 'medium' });
-}
-
 // File name for an exported SVG: the title without characters Windows or macOS refuse.
 export const svgName = title => (title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || 'diagram') + '.svg';
 
@@ -72,7 +62,6 @@ export function mountPanel({ openId, svgFor, status }) {
   panel.addEventListener('keydown', e => { if (e.target.matches('input')) e.stopPropagation(); });
   $('drafts-search').oninput = draw;
   $('drafts-archived').onchange = draw;
-  setInterval(draw, 60_000);                                // keep the relative times fresh
 
   const patch = (d, body) => fetch(`/api/drafts/${d.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     .then(async res => { if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `HTTP ${res.status}`); })
@@ -112,13 +101,8 @@ export function mountPanel({ openId, svgFor, status }) {
     if (d.id === openId) a.setAttribute('aria-current', 'page');
     const title = document.createElement('span');
     title.className = 'title'; title.textContent = d.title;
-    const meta = document.createElement('span');
-    meta.className = 'meta';
-    meta.textContent = ago(d.changed);
-    meta.title = new Date(d.changed).toLocaleString();
     a.append(...(d.pinned ? [Object.assign(document.createElement('span'), { className: 'pin-mark', innerHTML: icon('pin'), title: 'Pinned' })] : []), title);
     if (d.notes) a.append(Object.assign(document.createElement('span'), { className: 'badge', textContent: d.notes, title: `${d.notes} note${d.notes > 1 ? 's' : ''}` }));
-    a.append(meta);
     const acts = document.createElement('span');
     acts.className = 'acts';
     const more = button('more', 'More actions', () => openMenu(d, more));

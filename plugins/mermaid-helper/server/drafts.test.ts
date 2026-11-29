@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 // @ts-ignore plain JS served to the browser
-import { ago, folderName, groupDrafts, svgName } from "./app/drafts.js";
+import { folderName, groupDrafts, svgName } from "./app/drafts.js";
 
 const d = (id: string, project: string, changed: string, extra = {}) =>
   ({ id, title: id, project, changed, pinned: false, archived: false, ...extra });
@@ -25,14 +25,6 @@ test("groupDrafts hides archived unless asked and filters titles case-insensitiv
   expect(groupDrafts(list, { query: "zzz" })).toEqual([]);
 });
 
-test("ago gives short relative times", () => {
-  const now = Date.parse("2026-11-29T12:00:00Z");
-  expect(ago("2026-11-29T11:59:30Z", now)).toBe("just now");
-  expect(ago("2026-11-29T11:55:00Z", now)).toBe("5 min");
-  expect(ago("2026-11-29T09:00:00Z", now)).toBe("3 h");
-  expect(ago("2026-11-27T12:00:00Z", now)).toBe("2 d");
-  expect(ago("2026-10-01T12:00:00Z", now, "en-GB")).toBe(new Date("2026-10-01T12:00:00Z").toLocaleDateString("en-GB", { dateStyle: "medium" }));
-});
 
 test("folderName and svgName", () => {
   expect(folderName("C:\\Repos\\app")).toBe("app");

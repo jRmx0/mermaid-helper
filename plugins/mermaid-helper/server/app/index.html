@@ -115,11 +115,10 @@
   .draft a[aria-current] .title { color: var(--accent); }
   .draft.archived a { opacity: .55; }
   .draft .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .draft .meta { font-size: 11px; opacity: .55; white-space: nowrap; }
   .draft .badge { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--line); }
   .draft .pin-mark .icon { width: 13px; height: 13px; opacity: .7; }
   .draft .rename { flex: 1; margin: 2px 0; }
-  /* Row actions appear on hover or keyboard focus, over the time and badge. */
+  /* Row actions appear on hover or keyboard focus, over the notes badge. */
   .acts { display: none; position: absolute; right: 2px; background: var(--hover); border-radius: 6px; }
   .draft:hover .acts, .draft:focus-within .acts, .draft.menu-open .acts { display: flex; }
   .acts .act { width: 26px; height: 26px; }
