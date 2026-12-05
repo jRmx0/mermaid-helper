@@ -70,6 +70,7 @@ flowchart LR
 - SSE requests disable Bun's idle timeout (`server.timeout(req, 0)`) and send a `:ping` every 30 s.
 - Security: reject any `Host` other than `127.0.0.1:4178` / `localhost:4178`; on writes, require `Origin` absent or the daemon's own origin; no CORS headers; draft ids must match `^[a-z0-9-]{1,80}$`.
 - Writes are serialized inside the daemon, atomic (temp file + rename), with a short retry on Windows `EPERM`.
+- Draft images (`snapshot.ts`, issue #50): for `draft_get_image` the daemon starts a local Chrome, Edge or Chromium headless (`MERMAID_HELPER_BROWSER`, else the usual install paths) with a throwaway profile on `/snapshot/<id>/<rev>`. That page renders the revision with the viewer's Mermaid setup and writes layout facts into the DOM. The daemon runs the browser twice: `--dump-dom` for the facts, then `--screenshot` at the diagram's size (device scale factor 2). No viewer tab is needed, so an agent or subagent can check its own render. With no browser the route answers `501 no_browser`.
 
 ### MCP adapter
 
@@ -102,6 +103,7 @@ flowchart LR
 | `draft_insert` | `source`, `title?` | `id`, link, revision 1, render result |
 | `draft_modify` | `id`, `source` | new revision, render result; fails if `id` does not exist |
 | `draft_get_notes` | `id` | all current notes (each with the revision it was drawn on and the containers collapsed at the time), latest render result |
+| `draft_get_image` | `id`, `rev` | a PNG of that revision as drawn, plus layout facts (box and label-line centering of each node and container). For the agent's own check; the user's feedback still comes through notes. |
 | `draft_get_revision` | `id`, `rev` | that revision's source and time |
 | `draft_find` | `all?` | current project's active drafts; `all: true` adds other projects and archived drafts. Each: id, title, project, revision, changed, note count, pinned, archived, link |
 | `draft_get_url` | `id` | link |

@@ -93,10 +93,10 @@ describe("protocol", () => {
     expect((await a.next()).error.code).toBe(-32700);
   });
 
-  test("tools/list has the seven tools with schemas", async () => {
+  test("tools/list has the eight tools with schemas", async () => {
     const { tools } = (await a.request("tools/list")).result;
     expect(tools.map((t: any) => t.name)).toEqual([
-      "draft_insert", "draft_modify", "draft_get_notes", "draft_get_revision", "draft_find", "draft_get_url", "draft_delete",
+      "draft_insert", "draft_modify", "draft_get_notes", "draft_get_image", "draft_get_revision", "draft_find", "draft_get_url", "draft_delete",
     ]);
     for (const t of tools) expect(t.inputSchema.type).toBe("object");
   });
