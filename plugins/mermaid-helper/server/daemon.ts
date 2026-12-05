@@ -3,9 +3,10 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { ID_RE, makeId, type Meta, resolveProject, slugify, Store, type StoredResult } from "./storage";
+import { findBrowser, takeSnapshot } from "./snapshot";
 import { bad, checkNotes, checkSource, checkTitle, HttpError, isPosInt, shape } from "./validate";
 
-export const API = 1;
+export const API = 2;
 const MAX_BODY = 2 * 1024 * 1024;
 const APP_DIR = join(import.meta.dir, "app");
 
@@ -19,6 +20,7 @@ export type DaemonOptions = {
   port: number; // 0 picks a free port (tests)
   renderTimeoutMs?: number;
   pingMs?: number;
+  browser?: string | null; // headless browser for draft images; undefined: look for one (snapshot.ts)
   onShutdown?: () => void;
 };
 
@@ -241,6 +243,18 @@ export function startDaemon(opts: DaemonOptions) {
     return json({ draft: out.draft, rev: out.rev }, 201);
   };
 
+  const image: Handler = async ({ req, srv, params: { id, rev } }) => {
+    srv.timeout(req, 150); // two headless browser runs outlast Bun's 10 s idle timeout
+    const n = Number(rev);
+    const m = await mustMeta(id);
+    if (!m.revisions.some((r) => r.rev === n)) throw notFound(`Draft ${id} has no revision ${n}.`);
+    const browser = opts.browser === undefined ? findBrowser() : opts.browser;
+    if (!browser)
+      throw new HttpError(501, "no_browser", "No Chrome, Edge or Chromium found for the headless snapshot. Install one, or set MERMAID_HELPER_BROWSER to its program path and restart the daemon.");
+    const { png, facts } = await takeSnapshot(browser, `http://127.0.0.1:${port}/snapshot/${id}/${n}`);
+    return json({ id, rev: n, png, ...facts });
+  };
+
   const postRender: Handler = async ({ req, params: { id, rev } }) => {
     const n = Number(rev);
     const b = await readBody(req);
@@ -353,11 +367,13 @@ export function startDaemon(opts: DaemonOptions) {
     ["/api/drafts/:id/revisions", { GET: listRevisions, POST: modify }, []],
     ["/api/drafts/:id/revisions/:rev", { GET: getRevision }, []],
     ["/api/drafts/:id/restore", { POST: restore }, ["POST"]],
+    ["/api/drafts/:id/revisions/:rev/image", { GET: image }, []],
     ["/api/drafts/:id/revisions/:rev/render", { POST: postRender }, ["POST"]],
     ["/api/drafts/:id/notes", { GET: getNotes, PUT: putNotes }, ["PUT"]],
     ["/api/events", { GET: events }, []],
     ["/", { GET: () => html() }, []],
     ["/view/:page", { GET: viewPage }, []],
+    ["/snapshot/:id/:rev", { GET: () => new Response(Bun.file(join(APP_DIR, "snapshot.html")), { headers: { "Content-Type": "text/html; charset=utf-8" } }) }, []],
     ["/app/:file", { GET: appFile }, []],
   ];
 

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mermaid-helper snapshot</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0d1117; }
+  body.light { background: #ffffff; }
+  #diagram { display: inline-block; padding: 16px; }
+  #diagram svg { display: block; max-width: none !important; }
+</style>
+</head>
+<body>
+<div id="diagram"></div>
+<div id="offscreen" style="position:absolute;left:-99999px;top:0"></div>
+<script id="layout" type="application/json"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.min.js"></script>
+<script type="module" src="/app/snapshot.js"></script>
+</body>
+</html>

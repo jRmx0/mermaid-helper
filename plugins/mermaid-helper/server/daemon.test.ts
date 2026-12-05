@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
 import { startDaemon } from "./daemon";
+import { findBrowser } from "./snapshot";
 import { normalizeProject } from "./storage";
 
 const tmp = mkdtempSync(join(tmpdir(), "mh-daemon-"));
@@ -136,7 +137,7 @@ describe("health and pages", () => {
   test("health", async () => {
     const r = await api("GET", "/api/health");
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ app: "mermaid-helper", api: 1, root });
+    expect(r.json).toEqual({ app: "mermaid-helper", api: 2, root });
     expect(r.headers.get("content-type")).toBe("application/json; charset=utf-8");
   });
 
@@ -517,7 +518,7 @@ describe("events", () => {
     const reader = res.body!.getReader();
     let text = "";
     while (!text.includes(":ping")) text += new TextDecoder().decode((await reader.read()).value);
-    expect(text).toStartWith('event: hello\ndata: {"api":1}\n\n');
+    expect(text).toStartWith('event: hello\ndata: {"api":2}\n\n');
     await reader.cancel();
     await p.stop();
   });
@@ -531,4 +532,39 @@ test("shutdown stops the daemon", async () => {
   expect(await r.json()).toEqual({ ok: true });
   await exited;
   expect(await fetch(`${s.url}/api/health`).then(() => "up", () => "down")).toBe("down");
+});
+
+describe("images", () => {
+  const src = "flowchart LR\n  subgraph own[Owner]\n    a[Alpha] --> b[Beta]\n  end\n";
+
+  test("missing revision is not_found; the snapshot page is served", async () => {
+    const { json } = await api("POST", "/api/drafts", { source: src, title: "Img", folder });
+    expect((await api("GET", `/api/drafts/${json.draft.id}/revisions/9/image`)).status).toBe(404);
+    const page = await api("GET", `/snapshot/${json.draft.id}/1`);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('id="layout"');
+  });
+
+  test("no browser is a 501 that names MERMAID_HELPER_BROWSER", async () => {
+    const d2 = startDaemon({ root, port: 0, browser: null });
+    try {
+      const { json } = await api("POST", "/api/drafts", { source: src, title: "Img", folder });
+      const res = await fetch(`${d2.url}/api/drafts/${json.draft.id}/revisions/1/image`);
+      expect(res.status).toBe(501);
+      expect((await res.json()).error.message).toContain("MERMAID_HELPER_BROWSER");
+    } finally {
+      await d2.stop();
+    }
+  });
+
+  // Needs a local Chrome or Edge and the network (Mermaid comes from cdn.jsdelivr.net).
+  test.skipIf(!findBrowser() || !!process.env.MH_SKIP_BROWSER)("a real headless render: PNG and layout facts", async () => {
+    const { json } = await api("POST", "/api/drafts", { source: src, title: "Img", folder });
+    const r = await api("GET", `/api/drafts/${json.draft.id}/revisions/1/image`);
+    expect(r.status).toBe(200);
+    expect(Buffer.from(r.json.png, "base64").subarray(1, 4).toString()).toBe("PNG");
+    const ids = r.json.elements.map((e: any) => `${e.kind}:${e.id}`).sort();
+    expect(ids).toEqual(["container:own", "node:a", "node:b"]);
+    expect(r.json.elements.find((e: any) => e.id === "own").labelLineOffsets).toEqual([0]);
+  }, 60_000);
 });
