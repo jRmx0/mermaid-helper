@@ -2,7 +2,7 @@
 
 The storage layout and HTTP/SSE API of the viewer daemon. The daemon ([issue 10](https://github.com/jRmx0/mermaid-helper/issues/10)), the MCP adapter and the viewer are built against this page. It follows the [Design](Design.md); where the design is silent, the choice is marked *(builder's call)*.
 
-API version: **`api: 1`**. Any incompatible change to this page bumps it; the adapter restarts an older daemon (see [Design: MCP adapter](Design.md#mcp-adapter)). A daemon newer than the adapter is used as is *(builder's call)*.
+API version: **`api: 2`** (2 added the image route and the snapshot page). Any incompatible change to this page bumps it; the adapter restarts an older daemon (see [Design: MCP adapter](Design.md#mcp-adapter)). A daemon newer than the adapter is used as is *(builder's call)*.
 
 ## Conventions
 
@@ -253,11 +253,13 @@ Page routes (`/`, `/view/<id>`) answer errors as plain text.
 | `GET` | `/api/drafts/<id>/revisions/<rev>` | | adapter, viewer |
 | `POST` | `/api/drafts/<id>/restore` | viewer | viewer |
 | `POST` | `/api/drafts/<id>/revisions/<rev>/render` | viewer | viewer |
+| `GET` | `/api/drafts/<id>/revisions/<rev>/image` | | adapter |
 | `GET` | `/api/drafts/<id>/notes` | | adapter |
 | `PUT` | `/api/drafts/<id>/notes` | viewer | viewer |
 | `GET` | `/api/events` | | viewer |
 | `GET` | `/` | | user |
 | `GET` | `/view/<id>` | | user |
+| `GET` | `/snapshot/<id>/<rev>` | | the daemon's headless browser |
 | `GET` | `/app/<file>` | | viewer (scripts, styles) *(builder's call)*; `<file>` is one name matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, no subfolders |
 
 ### `GET /api/health`
@@ -385,6 +387,23 @@ Posted by a tab after a `render` event. Request:
   result: RenderResult } // the stored (winning) result
 ```
 
+### `GET /api/drafts/<id>/revisions/<rev>/image`
+
+For `draft_get_image`. Renders the revision in a headless browser (see [Design: Viewer daemon](Design.md#viewer-daemon-daemonts)); takes a few seconds and needs no viewer tab. Does not store a render result.
+
+`200`:
+
+```ts
+{ id: string, rev: number,
+  png: string,            // base64 PNG, device scale factor 2
+  width: number, height: number,   // diagram size in CSS px
+  elements: { kind: "node" | "container", id: string, label: string,
+              box: { x: number, y: number, w: number, h: number },   // CSS px from the diagram's top left
+              labelLineOffsets: number[] }[] }  // per label line: line center minus element center, px; 0 is centered
+```
+
+`404 not_found` for a missing draft or revision; `422 render_error` (with `line`) when the revision does not render; `501 no_browser` when no Chrome, Edge or Chromium is found (set `MERMAID_HELPER_BROWSER`); `502 snapshot_failed` when the browser did not finish (for example no network for jsDelivr).
+
 ### `GET /api/drafts/<id>/notes`
 
 For `draft_get_notes`. May wait up to 3000 ms (see [Render results](#render-results)).
@@ -410,9 +429,10 @@ Request:
 ### Pages
 
 - `GET /`: the viewer with the drafts side panel and no draft open.
+- `GET /snapshot/<id>/<rev>`: one revision at its natural size, no viewer UI, for the daemon's headless browser. It writes `{ state, ...layout facts }` as JSON into `<script id="layout">`.
 - `GET /view/<id>`: the viewer with that draft open. An id that fails the regex or a missing draft gives a `404` page that still shows the side panel *(builder's call)*.
 
-Both are `text/html`. The pages load Mermaid, ELK, svg-pan-zoom and Shiki from jsDelivr and the viewer's own files from `/app/`.
+All are `text/html`. The pages load Mermaid, ELK, svg-pan-zoom and Shiki from jsDelivr and the viewer's own files from `/app/`.
 
 ## Events
 
@@ -452,9 +472,10 @@ The adapter checks `/api/health` before every call ([Design: MCP adapter](Design
 | `draft_insert { source, title? }` | `POST /api/drafts` `{ source, title, folder }` | `id`, `link`, `rev` (1), render result |
 | `draft_modify { id, source }` | `POST /api/drafts/<id>/revisions` `{ source }` | `rev`, render result; `not_found` if `id` does not exist |
 | `draft_get_notes { id }` | `GET /api/drafts/<id>/notes` | current notes (each with `rev` and `collapsed`), latest revision, its render result |
+| `draft_get_image { id, rev }` | `GET /api/drafts/<id>/revisions/<rev>/image` | an MCP `image` block (the PNG) and a text block with the layout facts |
 | `draft_get_revision { id, rev }` | `GET /api/drafts/<id>/revisions/<rev>` | `source`, `created` |
 | `draft_find { all? }` | `GET /api/drafts?folder=<cwd>` (`&all=1` when `all`) | each draft's `id`, `title`, `project`, `rev`, `changed`, `notes`, `pinned`, `archived`, `link` |
 | `draft_get_url { id }` | `GET /api/drafts/<id>` | `draft.link` |
 | `draft_delete { id }` | `DELETE /api/drafts/<id>` | confirmation with the id |
 
-No tool returns a file path. Pin, Archive, Rename and Restore have no tool.
+No tool returns a file path; `draft_get_image` is the only one that returns an image. Pin, Archive, Rename and Restore have no tool.

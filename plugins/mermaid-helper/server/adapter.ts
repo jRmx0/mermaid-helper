@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { API } from "./daemon";
 import { ensureDaemon } from "./ensure";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.1";
 
 const RENDER =
   "`render` says how the viewer rendered that revision: `ok`; `error` with `message` and `line` (1-based in the full source) — fix the source and call draft_modify; `no_tab` (no viewer tab open, so not checked: give the user the link); `timeout` (a tab is open but did not answer in about 3 s).";
@@ -20,6 +20,7 @@ type Tool = {
   inputSchema: { type: "object"; properties: Record<string, unknown>; required: string[]; additionalProperties: false };
   call: (a: Record<string, any>) => [method: string, path: string, body?: unknown];
   result: (r: any) => unknown;
+  content?: (r: any) => object[]; // MCP content blocks, instead of the result as JSON text
 };
 
 const id = (a: Record<string, any>) => encodeURIComponent(String(a.id));
@@ -47,6 +48,18 @@ export const TOOLS: Tool[] = [
     inputSchema: schema({ id: ID }, ["id"]),
     call: (a) => ["GET", `/api/drafts/${id(a)}/notes`],
     result: (r) => r,
+  },
+  {
+    name: "draft_get_image",
+    description:
+      "Look at a revision as drawn, to check your own diagram after draft_insert or draft_modify without the user. Renders it in a headless browser (no viewer tab needed, takes a few seconds) and returns a PNG image plus layout facts: `width`, `height` and, for each node and container, `kind`, `id`, `label`, `box` {x, y, w, h} in px and `labelLineOffsets` (each label line's center minus the element's center, in px: 0 is centered). Fails with the render error if the revision does not render, or if no Chrome, Edge or Chromium is installed.",
+    inputSchema: schema({ id: ID, rev: { type: "integer", minimum: 1, description: "Revision number, as returned by draft_insert, draft_modify or draft_find." } }, ["id", "rev"]),
+    call: (a) => ["GET", `/api/drafts/${id(a)}/revisions/${encodeURIComponent(String(a.rev))}/image`],
+    result: ({ png, ...facts }) => facts,
+    content: ({ png, ...facts }) => [
+      { type: "image", data: png, mimeType: "image/png" },
+      { type: "text", text: JSON.stringify(facts) },
+    ],
   },
   {
     name: "draft_get_revision",
@@ -96,7 +109,7 @@ async function callTool(name: string, args: Record<string, any>) {
     });
     const r: any = await res.json().catch(() => null);
     if (!res.ok) return text(r?.error?.message ?? `The daemon answered HTTP ${res.status}.`, true);
-    return text(JSON.stringify(tool.result(r)));
+    return tool.content ? { content: tool.content(r) } : text(JSON.stringify(tool.result(r)));
   } catch (e) {
     return text((e as Error).message, true);
   }
