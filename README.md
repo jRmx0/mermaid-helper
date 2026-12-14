@@ -1,3 +1,5 @@
+> **Moved.** This plugin now lives in [jRmx0/plugins](https://github.com/jRmx0/plugins), folder `plugins/mermaid-helper`. Install it with `claude plugin marketplace add jRmx0/plugins` and `claude plugin install mermaid-helper@plugins`. This repo is archived.
+
 # mermaid-helper
 
 A Claude Code plugin for drafting Mermaid diagrams with an agent: the agent writes a draft, you open a link in your browser, watch it update live, draw notes on it, and the agent revises.
